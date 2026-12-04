@@ -121,6 +121,11 @@ import os
 import urllib.parse
 import urllib.request
 
+ornek_video_id = "FUT_20261203_092658"
+guncel_gorsel_idler = drive_gorsel_idler_getir(
+    ornek_video_id, yedek_idler=ornek_gorsel_idler
+)
+video_paketi_uret(ornek_video_id, ornek_spiker_metni, guncel_gorsel_idler)
 
 def drive_gorsel_idler_getir(video_id: str, yedek_idler: dict | None = None) -> dict:
   api_url = os.environ.get("GORSEL_API_URL", "").strip()
