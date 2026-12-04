@@ -117,18 +117,34 @@ def video_paketi_uret(video_id: str, spiker_metni: str, gorsel_id_listesi: list)
     return cikti_mp4
 
 
-if __name__ == "__main__":
-    # Örnek kullanım: Apps Script'ten aldığın videoId, spikerMetni ve gorselIdListesi değerlerini buraya gir
-    ornek_video_id = "FUT_20261203_092658"
-    ornek_spiker_metni = "Maçın kırılma anı son dakikalarda gelen golle yaşandı ve tribünler ayağa kalktı."
-ornek_gorsel_idler = {
-    "k1": "1VwBd638pLJb9HSh5fujcPSo9MtkpHeAj",
-    "k2": "1ql8hBIxvWOIi1AoogNaWx5ZkMuS-F1Ye",
-    "k3": "1FfHZe0OVE3E_9auT6zqF7L9NzLaJ1QOB",
-    "k4": "13cKJQxqYXOgo1bEugxa_Z1L_GIKaOtiZ",
-    "k5": "1vmz3O0gE1_vBkFhnQWlfC8NEOU2HOH58",
-    "k6": "1zHKw3KyHbnbSDQKww7L5zAe_t3NfmbCH",
-}
-
+guncel_gorsel_idler = drive_gorsel_idler_getir(
+    ornek_video_id, yedek_idler=ornek_gorsel_idler
+)
 video_paketi_uret(ornek_video_id, ornek_spiker_metni, ornek_gorsel_idler)
+import json
+import os
+import urllib.parse
+import urllib.request
 
+
+def drive_gorsel_idler_getir(video_id: str, yedek_idler: dict | None = None) -> dict:
+  api_url = os.environ.get("GORSEL_API_URL", "").strip()
+  if not api_url:
+    return yedek_idler or {}
+
+  ayirac = "&" if "?" in api_url else "?"
+  hedef_url = f"{api_url}{ayirac}video_id={urllib.parse.quote(video_id)}"
+
+  req = urllib.request.Request(
+      hedef_url, headers={"User-Agent": "Mozilla/5.0"}
+  )
+  with urllib.request.urlopen(req, timeout=30) as resp:
+    veri = json.loads(resp.read().decode("utf-8"))
+
+  if veri.get("hata"):
+    raise RuntimeError(f"Apps Script hatasi: {veri.get('mesaj')}")
+
+  idler = veri.get("gorsel_idler") or {}
+  if not idler and yedek_idler:
+    return yedek_idler
+  return idler
