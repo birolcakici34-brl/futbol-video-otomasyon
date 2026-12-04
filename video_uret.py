@@ -98,7 +98,8 @@ def video_paketi_uret(video_id: str, spiker_metni: str, gorsel_id_listesi: list)
 
     print(f"[{video_id}] Seslendirme hazırlanıyor...")
     asyncio.run(metni_seslendir(spiker_metni, mp3_yolu))
-
+if isinstance(gorsel_id_listesi, dict):
+        gorsel_id_listesi = list(gorsel_id_listesi.values())
     indirilen_gorseller = []
     for idx, file_id in enumerate(gorsel_id_listesi, start=1):
         yerel_gorsel = os.path.join(TEMP_DIR, f"{guvenli_id}_k{idx}.jpg")
