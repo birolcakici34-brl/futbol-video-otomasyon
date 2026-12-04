@@ -120,7 +120,7 @@ if __name__ == "__main__":
     # Örnek kullanım: Apps Script'ten aldığın videoId, spikerMetni ve gorselIdListesi değerlerini buraya gir
     ornek_video_id = "FUT_20261203_092658"
     ornek_spiker_metni = "Maçın kırılma anı son dakikalarda gelen golle yaşandı ve tribünler ayağa kalktı."
-   ornek_gorsel_idler = {
+ornek_gorsel_idler = {
     "k1": "1VwBd638pLJb9HSh5fujcPSo9MtkpHeAj",
     "k2": "1ql8hBIxvWOIi1AoogNaWx5ZkMuS-F1Ye",
     "k3": "1FfHZe0OVE3E_9auT6zqF7L9NzLaJ1QOB",
