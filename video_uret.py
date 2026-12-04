@@ -129,4 +129,4 @@ ornek_gorsel_idler = {
     "k6": "1zHKw3KyHbnbSDQKww7L5zAe_t3NfmbCH",
 }
 
-    video_paketi_uret(ornek_video_id, ornek_spiker_metni, ornek_gorsel_idler)
+video_paketi_uret(ornek_video_id, ornek_spiker_metni, ornek_gorsel_idler)
