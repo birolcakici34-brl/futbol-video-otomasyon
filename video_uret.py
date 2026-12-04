@@ -120,13 +120,13 @@ if __name__ == "__main__":
     # Örnek kullanım: Apps Script'ten aldığın videoId, spikerMetni ve gorselIdListesi değerlerini buraya gir
     ornek_video_id = "FUT_20261203_092658"
     ornek_spiker_metni = "Maçın kırılma anı son dakikalarda gelen golle yaşandı ve tribünler ayağa kalktı."
-    ornek_gorsel_idler = [
-k1 (GORSEL_ID_1): 1VwBd638pLJb9HSh5fujcPSo9MtkpHeAj
-k2 (GORSEL_ID_2): 1ql8hBIxvWOIi1AoogNaWx5ZkMuS-F1Ye
-k3 (GORSEL_ID_3): 1FfHZe0OVE3E_9auT6zqF7L9NzLaJ1QOB
-k4 (GORSEL_ID_4): 13cKJQxqYXOgo1bEugxa_Z1L_GIKaOtiZ
-k5 (GORSEL_ID_5): 1vmz3O0gE1_vBkFhnQWlfC8NEOU2HOH58
-k6 (GORSEL_ID_6): 1zHKw3KyHbnbSDQKww7L5zAe_t3NfmbCH
-    ]
+    ornek_gorsel_idler = {
+    "k1": "1VwBd638pLJb9HSh5fujcPSo9MtkpHeAj",
+    "k2": "1ql8hBIxvWOIi1AoogNaWx5ZkMuS-F1Ye",
+    "k3": "1FfHZe0OVE3E_9auT6zqF7L9NzLaJ1QOB",
+    "k4": "13cKJQxqYXOgo1bEugxa_Z1L_GIKaOtiZ",
+    "k5": "1vmz3O0gE1_vBkFhnQWlfC8NEOU2HOH58",
+    "k6": "1zHKw3KyHbnbSDQKww7L5zAe_t3NfmbCH",
+}
 
     video_paketi_uret(ornek_video_id, ornek_spiker_metni, ornek_gorsel_idler)
