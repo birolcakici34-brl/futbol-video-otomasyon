@@ -116,6 +116,33 @@ def video_paketi_uret(video_id: str, spiker_metni: str, gorsel_id_listesi: list)
     print(f"[{video_id}] Hazır -> {cikti_mp4}")
     return cikti_mp4
 
+import json
+import os
+import urllib.parse
+import urllib.request
+
+
+def drive_gorsel_idler_getir(video_id: str, yedek_idler: dict | None = None) -> dict:
+  api_url = os.environ.get("GORSEL_API_URL", "").strip()
+  if not api_url:
+    return yedek_idler or {}
+
+  ayirac = "&" if "?" in api_url else "?"
+  hedef_url = f"{api_url}{ayirac}video_id={urllib.parse.quote(video_id)}"
+
+  req = urllib.request.Request(
+      hedef_url, headers={"User-Agent": "Mozilla/5.0"}
+  )
+  with urllib.request.urlopen(req, timeout=30) as resp:
+    veri = json.loads(resp.read().decode("utf-8"))
+
+  if isinstance(veri, dict) and veri.get("hata"):
+    raise RuntimeError(f"Apps Script hatasi: {veri.get('mesaj')}")
+
+  idler = veri.get("gorsel_idler") if isinstance(veri, dict) else {}
+  if not idler and yedek_idler:
+    return yedek_idler
+  return idler or {}
 
 guncel_gorsel_idler = drive_gorsel_idler_getir(
     ornek_video_id, yedek_idler=ornek_gorsel_idler
