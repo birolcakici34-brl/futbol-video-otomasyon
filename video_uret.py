@@ -19,7 +19,7 @@ def sheets_metinlerini_al(
     sheet_id: str | None = None,
     sheet_name: str = "futbol_otomasyon",
     worksheet_name: str = "Videolar",
-    sa_json_env: str = "GCP_SA_KEY",
+    sa_json_env: str = "GDRIVE_SERVICE_ACCOUNT_JSON",
 ) -> tuple[str, str]:
     env_skor = os.environ.get("SKOR_METNI", "").strip()
     env_spiker = os.environ.get("SPIKER_METNI", "").strip()
