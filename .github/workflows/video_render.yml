@@ -22,22 +22,21 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core
-          python -m pip install --upgrade pip
-          python -m pip install pillow gspread google-auth gTTS
+          /opt/hostedtoolcache/Python/3.11.18/x64/bin/python -m pip install --upgrade pip
+          /opt/hostedtoolcache/Python/3.11.18/x64/bin/python -m pip install pillow gspread google-auth gTTS
 
       - name: Videoyu Uret
         env:
           GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
           SHEET_ID: ${{ vars.SHEET_ID }}
         run: |
-          python -m pip show gTTS
           SCRIPT_PATH=$(find . -maxdepth 3 -name "video_uret.py" | head -n 1)
           if [ -z "$SCRIPT_PATH" ]; then
             echo "Hata: video_uret.py bulunamadi."
             exit 1
           fi
           echo "Calistirilan dosya: $SCRIPT_PATH"
-          python "$SCRIPT_PATH"
+          /opt/hostedtoolcache/Python/3.11.18/x64/bin/python "$SCRIPT_PATH"
 
       - name: Videoyu Artifact olarak sakla
         uses: actions/upload-artifact@v4
