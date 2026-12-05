@@ -1,33 +1,41 @@
-name: Futbol Video Uretimi
+name: Gunluk Mac Ozeti Videosu
 
 on:
   workflow_dispatch:
+    inputs:
+      skor_metni:
+        description: "Gunun mac sonuclari"
+        required: true
+        type: string
+      spiker_metni:
+        description: "Guncel spiker metni"
+        required: true
+        type: string
 
 jobs:
-  render:
+  build-video:
     runs-on: ubuntu-latest
     steps:
-      - name: Depoyu Cek
+      - name: Depoyu al
         uses: actions/checkout@v4
 
-      - name: Python Kur
+      - name: Python ve FFmpeg kur
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
-      - name: FFmpeg ve Kutuphaneleri Kur
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-          pip install edge-tts mutagen requests
+      - name: Python paketlerini yukle
+        run: pip install pillow moviepy google-api-python-client google-auth
 
-      - name: Videoyu Uret
+      - name: Skorlu gorseller ve videoyu uret
         env:
-          GORSEL_API_URL: ${{ secrets.GORSEL_API_URL }}
-        run: python video_uret.py
+          SKOR_METNI: ${{ inputs.skor_metni }}
+          SPIKER_METNI: ${{ inputs.spiker_metni }}
+        run: python scripts/video_olustur.py
 
-      - name: MP4 Ciktisini Yukle
+      - name: Videoyu Artifact olarak sakla
         uses: actions/upload-artifact@v4
         with:
-          name: uretilen-videolar
-          path: cikti_videolar/*.mp4
+          name: gunluk-mac-videosu
+          path: output/gunluk_ozet.mp4
