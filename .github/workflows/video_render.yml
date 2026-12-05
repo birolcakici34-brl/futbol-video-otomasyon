@@ -30,6 +30,7 @@ jobs:
           GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
           SHEET_ID: ${{ vars.SHEET_ID }}
         run: |
+          python -m pip install -q gTTS
           SCRIPT_PATH=$(find . -maxdepth 3 -name "video_uret.py" | head -n 1)
           if [ -z "$SCRIPT_PATH" ]; then
             echo "Hata: video_uret.py bulunamadi."
