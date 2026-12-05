@@ -1,16 +1,9 @@
 name: Gunluk Mac Ozeti Videosu
 
 on:
+  schedule:
+    - cron: "0 20 * * *"
   workflow_dispatch:
-    inputs:
-      skor_metni:
-        description: "Gunun mac sonuclari"
-        required: true
-        type: string
-      spiker_metni:
-        description: "Guncel spiker metni"
-        required: true
-        type: string
 
 jobs:
   build-video:
@@ -19,20 +12,24 @@ jobs:
       - name: Depoyu al
         uses: actions/checkout@v4
 
-      - name: Python ve FFmpeg kur
+      - name: Python kur
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
-      - name: Python paketlerini yukle
-        run: pip install pillow moviepy google-api-python-client google-auth
+      - name: FFmpeg ve Kutuphaneleri Kur
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          python -m pip install pillow gspread google-auth
+          python -c "import PIL, gspread, google.auth; print('PAKETLER TAMAM')"
 
-      - name: Skorlu gorseller ve videoyu uret
+      - name: Videoyu Uret
         env:
-          SKOR_METNI: ${{ inputs.skor_metni }}
-          SPIKER_METNI: ${{ inputs.spiker_metni }}
-        run: python scripts/video_olustur.py
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+          SHEET_ID: ${{ secrets.SHEET_ID }}
+        run: python video_uret.py
 
       - name: Videoyu Artifact olarak sakla
         uses: actions/upload-artifact@v4
