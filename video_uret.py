@@ -1,11 +1,13 @@
 import json
 import os
 import subprocess
+import textwrap
 from pathlib import Path
 from typing import Optional, Tuple
 
 import gspread
 from google.oauth2.service_account import Credentials
+from gTTS import gTTS
 from PIL import Image, ImageDraw, ImageFont
 
 
@@ -58,6 +60,16 @@ def sheets_metinlerini_al(
     return skor_metni, spiker_metni
 
 
+def ses_dosyasi_uret(spiker_metni: str, ses_dosyasi: Path) -> Optional[Path]:
+    metin = " ".join(spiker_metni.split()).strip()
+    if not metin:
+        return None
+    ses_dosyasi.parent.mkdir(parents=True, exist_ok=True)
+    tts = gTTS(text=metin, lang="tr", slow=False)
+    tts.save(str(ses_dosyasi))
+    return ses_dosyasi if ses_dosyasi.exists() and ses_dosyasi.stat().st_size > 0 else None
+
+
 def _font_yukle(boyut: int):
     font_adaylari = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -69,6 +81,23 @@ def _font_yukle(boyut: int):
     return ImageFont.load_default()
 
 
+def _metni_sigdir(draw: ImageDraw.ImageDraw, metin: str, font, max_genislik: int) -> list[str]:
+    temiz = " ".join(metin.split())
+    if not temiz:
+        return []
+    satirlar: list[str] = []
+    for genislik_karakter in range(95, 25, -5):
+        aday_satirlar = textwrap.wrap(temiz, width=genislik_karakter)
+        en_uzun = max(
+            (draw.textbbox((0, 0), s, font=font)[2] - draw.textbbox((0, 0), s, font=font)[0])
+            for s in aday_satirlar
+        )
+        satirlar = aday_satirlar
+        if en_uzun <= max_genislik:
+            break
+    return satirlar[:3]
+
+
 def gorsellere_metin_ekle(
     gorsel_yollari: list[Path],
     out_dir: Path,
@@ -78,8 +107,8 @@ def gorsellere_metin_ekle(
     out_dir.mkdir(parents=True, exist_ok=True)
     islenecekler: list[Path] = []
 
-    font_ust = _font_yukle(44)
-    font_alt = _font_yukle(30)
+    font_ust = _font_yukle(34)
+    font_alt = _font_yukle(28)
 
     for idx, img_path in enumerate(gorsel_yollari, start=1):
         with Image.open(img_path) as im:
@@ -88,12 +117,25 @@ def gorsellere_metin_ekle(
         draw = ImageDraw.Draw(frame, "RGBA")
 
         if skor_metni:
-            draw.rectangle([40, 35, 1880, 125], fill=(10, 20, 35, 200))
-            draw.text((70, 55), skor_metni[:110], font=font_ust, fill=(255, 255, 255, 255))
+            skor_satirlar = _metni_sigdir(draw, skor_metni, font_ust, max_genislik=1740)
+            satir_yukseklik = 42
+            kutu_yukseklik = max(90, len(skor_satirlar) * satir_yukseklik + 36)
+            draw.rectangle([40, 35, 1880, 35 + kutu_yukseklik], fill=(10, 20, 35, 205))
+            y_pos = 53
+            for satir in skor_satirlar:
+                draw.text((70, y_pos), satir, font=font_ust, fill=(255, 255, 255, 255))
+                y_pos += satir_yukseklik
 
         if spiker_metni:
-            draw.rectangle([40, 915, 1880, 1035], fill=(10, 20, 35, 210))
-            draw.text((70, 945), spiker_metni[:140], font=font_alt, fill=(240, 248, 255, 255))
+            alt_satirlar = _metni_sigdir(draw, spiker_metni, font_alt, max_genislik=1740)
+            alt_satir_yukseklik = 36
+            kutu_yukseklik = max(86, len(alt_satirlar) * alt_satir_yukseklik + 32)
+            ust_y = 1040 - kutu_yukseklik
+            draw.rectangle([40, ust_y, 1880, 1040], fill=(10, 20, 35, 215))
+            y_pos = ust_y + 16
+            for satir in alt_satirlar:
+                draw.text((70, y_pos), satir, font=font_alt, fill=(240, 248, 255, 255))
+                y_pos += alt_satir_yukseklik
 
         hedef = out_dir / f"frame_{idx:03d}.png"
         frame.save(hedef, "PNG")
@@ -121,7 +163,7 @@ def video_birlestir(
     ]
 
     if ses_dosyasi and ses_dosyasi.exists() and ses_dosyasi.stat().st_size > 0:
-        cmd.extend(["-i", str(ses_dosyasi), "-shortest"])
+        cmd.extend(["-i", str(ses_dosyasi), "-c:a", "aac", "-b:a", "192k", "-shortest"])
 
     cmd.extend(
         [
@@ -166,10 +208,16 @@ def main() -> None:
             f"'{images_dir}' klasorunde (.jpg, .jpeg, .png, .webp) gorsel bulunamadi."
         )
 
+    aktif_ses = ses_dosyasi_uret(spiker_metni, ses_dosyasi)
+    if aktif_ses:
+        print(f"Ses dosyasi olusturuldu: {aktif_ses} ({aktif_ses.stat().st_size} bayt)")
+    else:
+        print("Uyari: Spiker metni bos veya ses uretilemedi; sessiz video olusturulacak.")
+
     print(f"Islenecek gorsel sayisi: {len(gorseller)}")
     gorsellere_metin_ekle(gorseller, skorlu_dir, skor_metni, spiker_metni)
     print("Kareler olusturuldu, FFmpeg baslatiliyor...")
-    video_birlestir(skorlu_dir, ses_dosyasi, cikti_dosyasi)
+    video_birlestir(skorlu_dir, aktif_ses, cikti_dosyasi)
 
     if not cikti_dosyasi.exists() or cikti_dosyasi.stat().st_size == 0:
         raise RuntimeError(f"Video dosyasi olusturulamadi: {cikti_dosyasi}")
