@@ -27,7 +27,7 @@ jobs:
 
       - name: Videoyu Uret
         env:
-          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+          GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
           SHEET_ID: ${{ secrets.SHEET_ID }}
         run: python video_uret.py
 
