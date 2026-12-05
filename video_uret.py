@@ -11,35 +11,13 @@ from PIL import Image, ImageDraw, ImageFont
 
 SHEET_NAME = "futbol_otomasyon"
 WORKSHEET_NAME = "Videolar"
-SPICY_DEFAULT_SA_ENV = "GDRIVE_SERVICE_ACCOUNT_JSON"
-
-
-def _resolve_base_dir() -> Path:
-    cwd = Path.cwd()
-    if (cwd / "assets").exists() or (cwd / "work").exists() or (cwd / "output").exists():
-        return cwd
-    script_dir = Path(__file__).resolve().parent
-    return script_dir
-
-
-def _resolve_images_dir(base_dir: Path) -> Path:
-    candidates = [
-        base_dir / "assets" / "gorseller",
-        Path("assets/gorseller"),
-        Path(__file__).resolve().parent / "assets" / "gorseller",
-    ]
-    for path in candidates:
-        if path.exists() and any(path.iterdir()):
-            return path
-    target = base_dir / "assets" / "gorseller"
-    target.mkdir(parents=True, exist_ok=True)
-    return target
+SA_ENV_VAR = "GDRIVE_SERVICE_ACCOUNT_JSON"
 
 
 def sheets_metinlerini_al(
     sheet_name: str = SHEET_NAME,
     worksheet_name: str = WORKSHEET_NAME,
-    sa_json_env: str = SPICY_DEFAULT_SA_ENV,
+    sa_json_env: str = SA_ENV_VAR,
 ) -> Tuple[str, str]:
     sa_json_str = os.environ.get(sa_json_env, "").strip()
     if not sa_json_str:
@@ -61,7 +39,6 @@ def sheets_metinlerini_al(
     if not rows:
         raise RuntimeError(f"'{worksheet_name}' sayfasinda veri bulunamadi.")
 
-    # C = Durum (index 2), G = Spiker metni (index 6), H = Mac sonuclari (index 7)
     secilen_satir = None
     for row in rows[1:]:
         durum = row[2].strip().lower() if len(row) > 2 else ""
@@ -117,4 +94,88 @@ def gorsellere_metin_ekle(
         if spiker_metni:
             draw.rectangle([40, 915, 1880, 1035], fill=(10, 20, 35, 210))
             draw.text((70, 945), spiker_metni[:140], font=font_alt, fill=(240, 248, 255, 255))
+
         hedef = out_dir / f"frame_{idx:03d}.png"
+        frame.save(hedef, "PNG")
+        islenecekler.append(hedef)
+
+    return islenecekler
+
+
+def video_birlestir(
+    kare_klasoru: Path,
+    ses_dosyasi: Optional[Path],
+    cikti_dosyasi: Path,
+    kare_suresi_sn: int = 4,
+) -> None:
+    cikti_dosyasi.parent.mkdir(parents=True, exist_ok=True)
+    fps = 1 / kare_suresi_sn
+
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-framerate",
+        str(fps),
+        "-i",
+        str(kare_klasoru / "frame_%03d.png"),
+    ]
+
+    if ses_dosyasi and ses_dosyasi.exists() and ses_dosyasi.stat().st_size > 0:
+        cmd.extend(["-i", str(ses_dosyasi), "-shortest"])
+
+    cmd.extend(
+        [
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-r",
+            "30",
+            str(cikti_dosyasi),
+        ]
+    )
+
+    subprocess.run(cmd, check=True)
+
+
+def main() -> None:
+    kok_dizin = Path.cwd()
+    images_dir = kok_dizin / "assets" / "gorseller"
+    work_dir = kok_dizin / "work"
+    skorlu_dir = work_dir / "skorlu"
+    ses_dosyasi = work_dir / "spiker.mp3"
+    cikti_dosyasi = kok_dizin / "output" / "gunluk_ozet.mp4"
+
+    images_dir.mkdir(parents=True, exist_ok=True)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    cikti_dosyasi.parent.mkdir(parents=True, exist_ok=True)
+
+    print(f"Calisma dizini: {kok_dizin}")
+    print(f"Gorsel klasoru: {images_dir}")
+
+    skor_metni, spiker_metni = sheets_metinlerini_al()
+    print("Sheets verileri alindi.")
+
+    desteklenen = {".jpg", ".jpeg", ".png", ".webp"}
+    gorseller = sorted(
+        [p for p in images_dir.iterdir() if p.is_file() and p.suffix.lower() in desteklenen]
+    )
+
+    if not gorseller:
+        raise FileNotFoundError(
+            f"'{images_dir}' klasorunde (.jpg, .jpeg, .png, .webp) gorsel bulunamadi."
+        )
+
+    print(f"Islenecek gorsel sayisi: {len(gorseller)}")
+    gorsellere_metin_ekle(gorseller, skorlu_dir, skor_metni, spiker_metni)
+    print("Kareler olusturuldu, FFmpeg baslatiliyor...")
+    video_birlestir(skorlu_dir, ses_dosyasi, cikti_dosyasi)
+
+    if not cikti_dosyasi.exists() or cikti_dosyasi.stat().st_size == 0:
+        raise RuntimeError(f"Video dosyasi olusturulamadi: {cikti_dosyasi}")
+
+    print(f"Video hazir: {cikti_dosyasi} ({cikti_dosyasi.stat().st_size} bayt)")
+
+
+if __name__ == "__main__":
+    main()
