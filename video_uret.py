@@ -121,3 +121,18 @@ def main() -> None:
                 "-c:v",
                 "copy",
                 "-c:a",
+                "aac",
+                "-shortest",
+                str(OUT_FILE),
+            ],
+            check=True,
+        )
+    else:
+        OUT_FILE.write_bytes(frame_video.read_bytes())
+
+    print("Video hazır:", OUT_FILE)
+    print("Spiker metni uzunluğu:", len(spiker_metni))
+
+
+if __name__ == "__main__":
+    main()
