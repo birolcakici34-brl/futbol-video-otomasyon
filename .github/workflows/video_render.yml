@@ -1,13 +1,17 @@
 name: Gunluk Mac Ozeti Videosu
 
 on:
+  workflow_dispatch:
   schedule:
     - cron: "0 20 * * *"
-  workflow_dispatch:
 
 jobs:
   build-video:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: futbol-video-otomasyon
+
     steps:
       - name: Depoyu al
         uses: actions/checkout@v4
@@ -20,19 +24,21 @@ jobs:
       - name: FFmpeg ve Kutuphaneleri Kur
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
-          python -m pip install --upgrade pip
-          python -m pip install pillow gspread google-auth
-          python -c "import PIL, gspread, google.auth; print('PAKETLER TAMAM')"
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          pip install --upgrade pip
+          pip install pillow gspread google-auth
 
       - name: Videoyu Uret
         env:
           GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
-          SHEET_ID: ${{ secrets.SHEET_ID }}
+          SHEET_ID: ${{ vars.SHEET_ID }}
         run: python video_uret.py
 
       - name: Videoyu Artifact olarak sakla
         uses: actions/upload-artifact@v4
         with:
           name: gunluk-mac-videosu
-          path: output/gunluk_ozet.mp4
+          path: |
+            output/gunluk_ozet.mp4
+            futbol-video-otomasyon/output/gunluk_ozet.mp4
+          if-no-files-found: warn
