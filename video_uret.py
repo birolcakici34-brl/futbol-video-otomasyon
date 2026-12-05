@@ -1,14 +1,28 @@
 import json
 import os
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 from typing import Optional, Tuple
 
 import gspread
 from google.oauth2.service_account import Credentials
-from gTTS import gTTS
 from PIL import Image, ImageDraw, ImageFont
+
+for _candidate_site in (
+    "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages",
+):
+    if Path(_candidate_site).is_dir() and _candidate_site not in sys.path:
+        sys.path.append(_candidate_site)
+
+try:
+    from gTTS import gTTS  # type: ignore
+
+    GTTS_AVAILABLE = True
+except ImportError:
+    gTTS = None  # type: ignore
+    GTTS_AVAILABLE = False
 
 
 SHEET_NAME = "futbol_otomasyon"
@@ -60,14 +74,43 @@ def sheets_metinlerini_al(
     return skor_metni, spiker_metni
 
 
-def ses_dosyasi_uret(spiker_metni: str, ses_dosyasi: Path) -> Optional[Path]:
-    metin = " ".join(spiker_metni.split()).strip()
-    if not metin:
-        return None
+def _sessiz_ses_uret(ses_dosyasi: Path, sure_sn: int = 12) -> Optional[Path]:
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        f"anullsrc=r=44100:cl=mono",
+        "-t",
+        str(sure_sn),
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "128k",
+        str(ses_dosyasi),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode == 0 and ses_dosyasi.exists() and ses_dosyasi.stat().st_size > 0:
+        return ses_dosyasi
+    return None
+
+
+def ses_dosyasi_uret(spiker_metni: str, ses_dosyasi: Path, kare_sayisi: int, kare_suresi_sn: int) -> Optional[Path]:
     ses_dosyasi.parent.mkdir(parents=True, exist_ok=True)
-    tts = gTTS(text=metin, lang="tr", slow=False)
-    tts.save(str(ses_dosyasi))
-    return ses_dosyasi if ses_dosyasi.exists() and ses_dosyasi.stat().st_size > 0 else None
+    metin = " ".join(spiker_metni.split()).strip()
+    toplam_sure = max(6, kare_sayisi * kare_suresi_sn)
+
+    if GTTS_AVAILABLE and metin:
+        try:
+            tts = gTTS(text=metin, lang="tr", slow=False)
+            tts.save(str(ses_dosyasi))
+            if ses_dosyasi.exists() and ses_dosyasi.stat().st_size > 0:
+                return ses_dosyasi
+        except Exception as exc:
+            print(f"Uyari: gTTS ses uretimi basarisiz ({exc}), sessiz yedek sese geciliyor.")
+
+    return _sessiz_ses_uret(ses_dosyasi, sure_sn=toplam_sure)
 
 
 def _font_yukle(boyut: int):
@@ -88,6 +131,8 @@ def _metni_sigdir(draw: ImageDraw.ImageDraw, metin: str, font, max_genislik: int
     satirlar: list[str] = []
     for genislik_karakter in range(95, 25, -5):
         aday_satirlar = textwrap.wrap(temiz, width=genislik_karakter)
+        if not aday_satirlar:
+            continue
         en_uzun = max(
             (draw.textbbox((0, 0), s, font=font)[2] - draw.textbbox((0, 0), s, font=font)[0])
             for s in aday_satirlar
@@ -194,6 +239,7 @@ def main() -> None:
 
     print(f"Calisma dizini: {kok_dizin}")
     print(f"Gorsel klasoru: {images_dir}")
+    print(f"gTTS kullanilabilir mi: {GTTS_AVAILABLE}")
 
     skor_metni, spiker_metni = sheets_metinlerini_al()
     print("Sheets verileri alindi.")
@@ -208,16 +254,17 @@ def main() -> None:
             f"'{images_dir}' klasorunde (.jpg, .jpeg, .png, .webp) gorsel bulunamadi."
         )
 
-    aktif_ses = ses_dosyasi_uret(spiker_metni, ses_dosyasi)
+    kare_suresi_sn = 4
+    aktif_ses = ses_dosyasi_uret(spiker_metni, ses_dosyasi, len(gorseller), kare_suresi_sn)
     if aktif_ses:
         print(f"Ses dosyasi olusturuldu: {aktif_ses} ({aktif_ses.stat().st_size} bayt)")
     else:
-        print("Uyari: Spiker metni bos veya ses uretilemedi; sessiz video olusturulacak.")
+        print("Uyari: Ses dosyasi olusturulamadi; sessiz video olusturulacak.")
 
     print(f"Islenecek gorsel sayisi: {len(gorseller)}")
     gorsellere_metin_ekle(gorseller, skorlu_dir, skor_metni, spiker_metni)
     print("Kareler olusturuldu, FFmpeg baslatiliyor...")
-    video_birlestir(skorlu_dir, aktif_ses, cikti_dosyasi)
+    video_birlestir(skorlu_dir, aktif_ses, cikti_dosyasi, kare_suresi_sn=kare_suresi_sn)
 
     if not cikti_dosyasi.exists() or cikti_dosyasi.stat().st_size == 0:
         raise RuntimeError(f"Video dosyasi olusturulamadi: {cikti_dosyasi}")
