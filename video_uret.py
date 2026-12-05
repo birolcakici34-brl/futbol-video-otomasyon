@@ -117,5 +117,4 @@ def gorsellere_metin_ekle(
         if spiker_metni:
             draw.rectangle([40, 915, 1880, 1035], fill=(10, 20, 35, 210))
             draw.text((70, 945), spiker_metni[:140], font=font_alt, fill=(240, 248, 255, 255))
-
-      hedef = out_dir / f"frame_{idx:03d}.png"
+        hedef = out_dir / f"frame_{idx:03d}.png"
