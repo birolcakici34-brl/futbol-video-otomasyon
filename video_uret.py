@@ -1,3 +1,4 @@
+import glob
 import json
 import os
 import subprocess
@@ -10,19 +11,25 @@ import gspread
 from google.oauth2.service_account import Credentials
 from PIL import Image, ImageDraw, ImageFont
 
-for _candidate_site in (
-    "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages",
+for _pattern in (
+    "/opt/hostedtoolcache/Python/*/x64/lib/python3.*/site-packages",
+    "/home/runner/.local/lib/python3.*/site-packages",
+    "/usr/local/lib/python3.*/dist-packages",
+    "/usr/lib/python3/dist-packages",
 ):
-    if Path(_candidate_site).is_dir() and _candidate_site not in sys.path:
-        sys.path.append(_candidate_site)
+    for _site in sorted(glob.glob(_pattern), reverse=True):
+        if Path(_site).is_dir() and _site not in sys.path:
+            sys.path.insert(0, _site)
 
 try:
     from gTTS import gTTS  # type: ignore
 
     GTTS_AVAILABLE = True
-except ImportError:
+    GTTS_IMPORT_ERROR = ""
+except Exception as exc:
     gTTS = None  # type: ignore
     GTTS_AVAILABLE = False
+    GTTS_IMPORT_ERROR = str(exc)
 
 
 SHEET_NAME = "futbol_otomasyon"
@@ -81,7 +88,7 @@ def _sessiz_ses_uret(ses_dosyasi: Path, sure_sn: int = 12) -> Optional[Path]:
         "-f",
         "lavfi",
         "-i",
-        f"anullsrc=r=44100:cl=mono",
+        "anullsrc=r=44100:cl=mono",
         "-t",
         str(sure_sn),
         "-c:a",
@@ -101,7 +108,11 @@ def ses_dosyasi_uret(spiker_metni: str, ses_dosyasi: Path, kare_sayisi: int, kar
     metin = " ".join(spiker_metni.split()).strip()
     toplam_sure = max(6, kare_sayisi * kare_suresi_sn)
 
-    if GTTS_AVAILABLE and metin:
+    if not metin:
+        print("Uyari: Spiker metni bos, sessiz yedek sese geciliyor.")
+        return _sessiz_ses_uret(ses_dosyasi, sure_sn=toplam_sure)
+
+    if GTTS_AVAILABLE:
         try:
             tts = gTTS(text=metin, lang="tr", slow=False)
             tts.save(str(ses_dosyasi))
@@ -109,6 +120,8 @@ def ses_dosyasi_uret(spiker_metni: str, ses_dosyasi: Path, kare_sayisi: int, kar
                 return ses_dosyasi
         except Exception as exc:
             print(f"Uyari: gTTS ses uretimi basarisiz ({exc}), sessiz yedek sese geciliyor.")
+    else:
+        print(f"Uyari: gTTS kullanilamiyor ({GTTS_IMPORT_ERROR}), sessiz yedek sese geciliyor.")
 
     return _sessiz_ses_uret(ses_dosyasi, sure_sn=toplam_sure)
 
