@@ -24,6 +24,7 @@ jobs:
           sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng
           python -m pip install --upgrade pip
           python -m pip install pillow gspread google-auth gTTS
+          python -m pip install pillow gspread google-auth gTTS edge-tts
 
       - name: Videoyu Uret
         env:
