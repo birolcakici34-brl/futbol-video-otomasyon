@@ -1,9 +1,9 @@
 import glob
 import json
 import os
+import shutil
 import subprocess
 import sys
-import textwrap
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -103,6 +103,38 @@ def _sessiz_ses_uret(ses_dosyasi: Path, sure_sn: int = 12) -> Optional[Path]:
     return None
 
 
+def _espeak_ses_uret(metin: str, ses_dosyasi: Path) -> Optional[Path]:
+    if not shutil.which("espeak-ng"):
+        return None
+    wav_dosyasi = ses_dosyasi.with_suffix(".wav")
+    res = subprocess.run(
+        ["espeak-ng", "-v", "tr", "-s", "155", "-w", str(wav_dosyasi), metin],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0 or not wav_dosyasi.exists():
+        return None
+    conv = subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(wav_dosyasi),
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "128k",
+            str(ses_dosyasi),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    wav_dosyasi.unlink(missing_ok=True)
+    if conv.returncode == 0 and ses_dosyasi.exists() and ses_dosyasi.stat().st_size > 0:
+        return ses_dosyasi
+    return None
+
+
 def ses_dosyasi_uret(spiker_metni: str, ses_dosyasi: Path, kare_sayisi: int, kare_suresi_sn: int) -> Optional[Path]:
     ses_dosyasi.parent.mkdir(parents=True, exist_ok=True)
     metin = " ".join(spiker_metni.split()).strip()
@@ -119,41 +151,126 @@ def ses_dosyasi_uret(spiker_metni: str, ses_dosyasi: Path, kare_sayisi: int, kar
             if ses_dosyasi.exists() and ses_dosyasi.stat().st_size > 0:
                 return ses_dosyasi
         except Exception as exc:
-            print(f"Uyari: gTTS ses uretimi basarisiz ({exc}), sessiz yedek sese geciliyor.")
+            print(f"Uyari: gTTS ses uretimi basarisiz ({exc}), espeak-ng deneniyor.")
     else:
-        print(f"Uyari: gTTS kullanilamiyor ({GTTS_IMPORT_ERROR}), sessiz yedek sese geciliyor.")
+        print(f"Uyari: gTTS kullanilamiyor ({GTTS_IMPORT_ERROR}), espeak-ng deneniyor.")
 
+    espeak_cikti = _espeak_ses_uret(metin, ses_dosyasi)
+    if espeak_cikti:
+        print("Bilgi: Ses espeak-ng ile uretildi.")
+        return espeak_cikti
+
+    print("Uyari: Ses uretilemedi, sessiz yedek sese geciliyor.")
     return _sessiz_ses_uret(ses_dosyasi, sure_sn=toplam_sure)
 
 
-def _font_yukle(boyut: int):
+def _font_yukle(boyut: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     font_adaylari = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "C:/Windows/Fonts/arialbd.ttf",
+        "C:/Windows/Fonts/arial.ttf",
     ]
     for f in font_adaylari:
         if Path(f).exists():
-            return ImageFont.truetype(f, boyut)
+            try:
+                return ImageFont.truetype(f, boyut)
+            except OSError:
+                continue
     return ImageFont.load_default()
 
 
-def _metni_sigdir(draw: ImageDraw.ImageDraw, metin: str, font, max_genislik: int) -> list[str]:
-    temiz = " ".join(metin.split())
-    if not temiz:
+def _metin_genisligi(draw: ImageDraw.ImageDraw, metin: str, font) -> int:
+    bbox = draw.textbbox((0, 0), metin, font=font)
+    return max(0, bbox[2] - bbox[0])
+
+
+def _satirlara_bol(draw: ImageDraw.ImageDraw, metin: str, font, max_genislik: int) -> list[str]:
+    kelimeler = " ".join(metin.split()).split()
+    if not kelimeler:
         return []
+
     satirlar: list[str] = []
-    for genislik_karakter in range(95, 25, -5):
-        aday_satirlar = textwrap.wrap(temiz, width=genislik_karakter)
-        if not aday_satirlar:
+    aktif = ""
+
+    for kelime in kelimeler:
+        aday = f"{aktif} {kelime}".strip()
+        if _metin_genisligi(draw, aday, font) <= max_genislik:
+            aktif = aday
             continue
-        en_uzun = max(
-            (draw.textbbox((0, 0), s, font=font)[2] - draw.textbbox((0, 0), s, font=font)[0])
-            for s in aday_satirlar
-        )
-        satirlar = aday_satirlar
-        if en_uzun <= max_genislik:
+
+        if aktif:
+            satirlar.append(aktif)
+            aktif = ""
+
+        if _metin_genisligi(draw, kelime, font) <= max_genislik:
+            aktif = kelime
+        else:
+            parca = ""
+            for ch in kelime:
+                aday_ch = parca + ch
+                if _metin_genisligi(draw, aday_ch, font) <= max_genislik:
+                    parca = aday_ch
+                else:
+                    if parca:
+                        satirlar.append(parca)
+                    parca = ch
+            aktif = parca
+
+    if aktif:
+        satirlar.append(aktif)
+
+    return satirlar
+
+
+def _metin_kutusu_planla(
+    draw: ImageDraw.ImageDraw,
+    metin: str,
+    max_genislik: int,
+    max_yukseklik: int,
+    font_max: int,
+    font_min: int,
+    pad_x: int = 28,
+    pad_y: int = 16,
+    satir_carpani: float = 1.28,
+):
+    ic_genislik = max(120, max_genislik - 2 * pad_x)
+    ic_yukseklik = max(36, max_yukseklik - 2 * pad_y)
+
+    secilen_font = _font_yukle(font_min)
+    secilen_satirlar: list[str] = []
+    satir_h = font_min
+    toplam_yazi_h = 0
+
+    for boyut in range(font_max, font_min - 1, -2):
+        font = _font_yukle(boyut)
+        satirlar = _satirlara_bol(draw, metin, font, ic_genislik)
+        bbox = draw.textbbox((0, 0), "AgŞğİıÖöÜüÇç", font=font)
+        h = max(1, int((bbox[3] - bbox[1]) * satir_carpani))
+        toplam_h = len(satirlar) * h
+
+        secilen_font = font
+        secilen_satirlar = satirlar
+        satir_h = h
+        toplam_yazi_h = toplam_h
+
+        if toplam_h <= ic_yukseklik:
             break
-    return satirlar[:3]
+
+    max_satir = max(1, ic_yukseklik // max(1, satir_h))
+    if len(secilen_satirlar) > max_satir:
+        secilen_satirlar = secilen_satirlar[:max_satir]
+        son = secilen_satirlar[-1]
+        while len(son) > 1:
+            aday = son[:-1].rstrip() + "..."
+            if _metin_genisligi(draw, aday, secilen_font) <= ic_genislik:
+                secilen_satirlar[-1] = aday
+                break
+            son = son[:-1]
+        toplam_yazi_h = len(secilen_satirlar) * satir_h
+
+    kutu_h = min(max_yukseklik, toplam_yazi_h + 2 * pad_y)
+    return secilen_font, secilen_satirlar, satir_h, kutu_h
 
 
 def gorsellere_metin_ekle(
@@ -165,38 +282,69 @@ def gorsellere_metin_ekle(
     out_dir.mkdir(parents=True, exist_ok=True)
     islenecekler: list[Path] = []
 
-    font_ust = _font_yukle(34)
-    font_alt = _font_yukle(28)
+    genislik, yukseklik = 1920, 1080
+    kenar_x = 40
+    kutu_genislik = genislik - 2 * kenar_x
 
     for idx, img_path in enumerate(gorsel_yollari, start=1):
         with Image.open(img_path) as im:
-            frame = im.convert("RGB").resize((1920, 1080), Image.Resampling.LANCZOS)
+            frame = im.convert("RGB").resize((genislik, yukseklik), Image.Resampling.LANCZOS)
 
-        draw = ImageDraw.Draw(frame, "RGBA")
+        overlay = Image.new("RGBA", (genislik, yukseklik), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay, "RGBA")
 
+        ust_bitti_y = 35
         if skor_metni:
-            skor_satirlar = _metni_sigdir(draw, skor_metni, font_ust, max_genislik=1740)
-            satir_yukseklik = 42
-            kutu_yukseklik = max(90, len(skor_satirlar) * satir_yukseklik + 36)
-            draw.rectangle([40, 35, 1880, 35 + kutu_yukseklik], fill=(10, 20, 35, 205))
-            y_pos = 53
-            for satir in skor_satirlar:
-                draw.text((70, y_pos), satir, font=font_ust, fill=(255, 255, 255, 255))
-                y_pos += satir_yukseklik
+            font_s, satirlar_s, satir_h_s, kutu_h_s = _metin_kutusu_planla(
+                draw=draw,
+                metin=skor_metni,
+                max_genislik=kutu_genislik,
+                max_yukseklik=260,
+                font_max=54,
+                font_min=26,
+                pad_x=30,
+                pad_y=16,
+            )
+            ust_y = 35
+            draw.rounded_rectangle(
+                [kenar_x, ust_y, kenar_x + kutu_genislik, ust_y + kutu_h_s],
+                radius=16,
+                fill=(10, 20, 35, 215),
+            )
+            y_pos = ust_y + 16
+            for satir in satirlar_s:
+                draw.text((kenar_x + 30, y_pos), satir, font=font_s, fill=(255, 255, 255, 255))
+                y_pos += satir_h_s
+            ust_bitti_y = ust_y + kutu_h_s + 16
 
         if spiker_metni:
-            alt_satirlar = _metni_sigdir(draw, spiker_metni, font_alt, max_genislik=1740)
-            alt_satir_yukseklik = 36
-            kutu_yukseklik = max(86, len(alt_satirlar) * alt_satir_yukseklik + 32)
-            ust_y = 1040 - kutu_yukseklik
-            draw.rectangle([40, ust_y, 1880, 1040], fill=(10, 20, 35, 215))
-            y_pos = ust_y + 16
-            for satir in alt_satirlar:
-                draw.text((70, y_pos), satir, font=font_alt, fill=(240, 248, 255, 255))
-                y_pos += alt_satir_yukseklik
+            alt_sinir = yukseklik - 35
+            kullanilabilir_alt_h = max(140, alt_sinir - ust_bitti_y)
+            max_alt_h = min(420, kullanilabilir_alt_h)
+            font_a, satirlar_a, satir_h_a, kutu_h_a = _metin_kutusu_planla(
+                draw=draw,
+                metin=spiker_metni,
+                max_genislik=kutu_genislik,
+                max_yukseklik=max_alt_h,
+                font_max=40,
+                font_min=22,
+                pad_x=30,
+                pad_y=16,
+            )
+            alt_y = alt_sinir - kutu_h_a
+            draw.rounded_rectangle(
+                [kenar_x, alt_y, kenar_x + kutu_genislik, alt_sinir],
+                radius=16,
+                fill=(10, 20, 35, 225),
+            )
+            y_pos = alt_y + 16
+            for satir in satirlar_a:
+                draw.text((kenar_x + 30, y_pos), satir, font=font_a, fill=(240, 248, 255, 255))
+                y_pos += satir_h_a
 
+        birlesik = Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
         hedef = out_dir / f"frame_{idx:03d}.png"
-        frame.save(hedef, "PNG")
+        birlesik.save(hedef, "PNG")
         islenecekler.append(hedef)
 
     return islenecekler
