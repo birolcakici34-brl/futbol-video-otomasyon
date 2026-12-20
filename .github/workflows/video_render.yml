@@ -23,7 +23,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng
           python -m pip install --upgrade pip
-          python -m pip install pillow gspread google-auth gTTS
           python -m pip install pillow gspread google-auth gTTS edge-tts
 
       - name: Videoyu Uret
@@ -45,6 +44,7 @@ jobs:
           name: gunluk-mac-videosu
           path: "**/gunluk_ozet.mp4"
           if-no-files-found: warn
+
       - name: YouTube'a Yukle
         if: success()
         env:
@@ -55,4 +55,15 @@ jobs:
           YT_TITLE: "Gunluk Futbol Ozeti - ${{ github.run_number }}"
         run: |
           python -m pip install google-api-python-client google-auth google-auth-httplib2
-          python youtube_yukle.py
+          YT_SCRIPT=$(find . -maxdepth 3 -name "youtube_yukle.py" | head -n 1)
+          if [ -z "$YT_SCRIPT" ]; then
+            echo "Hata: youtube_yukle.py bulunamadi."
+            exit 1
+          fi
+          VIDEO_FILE=$(find . -name "gunluk_ozet.mp4" | head -n 1)
+          if [ -z "$VIDEO_FILE" ]; then
+            echo "Hata: gunluk_ozet.mp4 bulunamadi."
+            exit 1
+          fi
+          echo "Yuklenecek video: $VIDEO_FILE"
+          VIDEO_PATH="$VIDEO_FILE" python "$YT_SCRIPT"
