@@ -1,6 +1,7 @@
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -164,7 +165,7 @@ def ses_dosyasi_uret(spiker_metni: str, ses_dosyasi: Path, kare_sayisi: int, kar
     return _sessiz_ses_uret(ses_dosyasi, sure_sn=toplam_sure)
 
 
-def _font_yukle(boyut: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+def _font_yukle(boyut: int):
     font_adaylari = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -219,7 +220,6 @@ def _satirlara_bol(draw: ImageDraw.ImageDraw, metin: str, font, max_genislik: in
 
     if aktif:
         satirlar.append(aktif)
-
     return satirlar
 
 
@@ -230,13 +230,8 @@ def _metin_kutusu_planla(
     max_yukseklik: int,
     font_max: int,
     font_min: int,
-    pad_x: int = 28,
-    pad_y: int = 16,
-    satir_carpani: float = 1.28,
+    satir_carpani: float = 1.26,
 ):
-    ic_genislik = max(120, max_genislik - 2 * pad_x)
-    ic_yukseklik = max(36, max_yukseklik - 2 * pad_y)
-
     secilen_font = _font_yukle(font_min)
     secilen_satirlar: list[str] = []
     satir_h = font_min
@@ -244,7 +239,7 @@ def _metin_kutusu_planla(
 
     for boyut in range(font_max, font_min - 1, -2):
         font = _font_yukle(boyut)
-        satirlar = _satirlara_bol(draw, metin, font, ic_genislik)
+        satirlar = _satirlara_bol(draw, metin, font, max_genislik)
         bbox = draw.textbbox((0, 0), "AgŞğİıÖöÜüÇç", font=font)
         h = max(1, int((bbox[3] - bbox[1]) * satir_carpani))
         toplam_h = len(satirlar) * h
@@ -254,23 +249,72 @@ def _metin_kutusu_planla(
         satir_h = h
         toplam_yazi_h = toplam_h
 
-        if toplam_h <= ic_yukseklik:
+        if toplam_h <= max_yukseklik:
             break
 
-    max_satir = max(1, ic_yukseklik // max(1, satir_h))
+    max_satir = max(1, max_yukseklik // max(1, satir_h))
     if len(secilen_satirlar) > max_satir:
         secilen_satirlar = secilen_satirlar[:max_satir]
         son = secilen_satirlar[-1]
         while len(son) > 1:
             aday = son[:-1].rstrip() + "..."
-            if _metin_genisligi(draw, aday, secilen_font) <= ic_genislik:
+            if _metin_genisligi(draw, aday, secilen_font) <= max_genislik:
                 secilen_satirlar[-1] = aday
                 break
             son = son[:-1]
         toplam_yazi_h = len(secilen_satirlar) * satir_h
 
-    kutu_h = min(max_yukseklik, toplam_yazi_h + 2 * pad_y)
-    return secilen_font, secilen_satirlar, satir_h, kutu_h
+    return secilen_font, secilen_satirlar, satir_h, toplam_yazi_h
+
+
+def _parcalara_bol(metin: str, cumle_modu: bool = False) -> list[str]:
+    temiz = (metin or "").strip()
+    if not temiz:
+        return []
+
+    if "|" in temiz or "\n" in temiz:
+        parcalar = [p.strip() for p in re.split(r"[|\n]+", temiz) if p.strip()]
+        if parcalar:
+            return parcalar
+
+    if cumle_modu:
+        cumleler = [c.strip() for c in re.split(r"(?<=[.!?])\s+", temiz) if c.strip()]
+        if cumleler:
+            return cumleler
+
+    return [temiz]
+
+
+def _mac_bloklari_hazirla(skor_metni: str, spiker_metni: str) -> list[Tuple[str, str]]:
+    skorlar = _parcalara_bol(skor_metni, cumle_modu=False)
+    spikerler = _parcalara_bol(spiker_metni, cumle_modu=True)
+
+    adet = max(len(skorlar), len(spikerler), 1)
+    bloklar: list[Tuple[str, str]] = []
+
+    for i in range(adet):
+        s_skor = skorlar[i] if i < len(skorlar) else (skorlar[-1] if skorlar else "")
+        if i < len(spikerler):
+            s_spiker = spikerler[i]
+        elif spikerler:
+            # Spiker cümlesi maç sayısından azsa boş bırakmak yerine son cümleyi kullan
+            s_spiker = ""
+        else:
+            s_spiker = ""
+        bloklar.append((s_skor, s_spiker))
+
+    return bloklar
+
+
+def _dikey_gradyan_ciz(overlay: Image.Image, y0: int, y1: int, ust_alpha: int, alt_alpha: int) -> None:
+    draw = ImageDraw.Draw(overlay, "RGBA")
+    genislik = overlay.width
+    yukseklik = max(1, y1 - y0)
+    for dy in range(yukseklik):
+        oran = dy / max(1, yukseklik - 1)
+        alpha = int(ust_alpha + (alt_alpha - ust_alpha) * oran)
+        y = y0 + dy
+        draw.line([(0, y), (genislik, y)], fill=(8, 14, 24, alpha))
 
 
 def gorsellere_metin_ekle(
@@ -283,67 +327,76 @@ def gorsellere_metin_ekle(
     islenecekler: list[Path] = []
 
     genislik, yukseklik = 1920, 1080
-    kenar_x = 40
-    kutu_genislik = genislik - 2 * kenar_x
+    kenar_x = 70
+    metin_genislik = genislik - 2 * kenar_x
 
-    for idx, img_path in enumerate(gorsel_yollari, start=1):
+    bloklar = _mac_bloklari_hazirla(skor_metni, spiker_metni)
+    toplam_kare = max(len(gorsel_yollari), len(bloklar))
+
+    print(f"Olusturulacak kare sayisi: {toplam_kare} (gorsel={len(gorsel_yollari)}, mac_blok={len(bloklar)})")
+
+    for idx in range(toplam_kare):
+        img_path = gorsel_yollari[idx % len(gorsel_yollari)]
+        blok_skor, blok_spiker = bloklar[idx % len(bloklar)]
+
         with Image.open(img_path) as im:
             frame = im.convert("RGB").resize((genislik, yukseklik), Image.Resampling.LANCZOS)
 
         overlay = Image.new("RGBA", (genislik, yukseklik), (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay, "RGBA")
 
-        ust_bitti_y = 35
-        if skor_metni:
-            font_s, satirlar_s, satir_h_s, kutu_h_s = _metin_kutusu_planla(
+        # Üst bölüm: hafif şeffaf gradyan + konturlu skor/başlık
+        if blok_skor:
+            font_s, satirlar_s, satir_h_s, toplam_h_s = _metin_kutusu_planla(
                 draw=draw,
-                metin=skor_metni,
-                max_genislik=kutu_genislik,
-                max_yukseklik=260,
-                font_max=54,
-                font_min=26,
-                pad_x=30,
-                pad_y=16,
+                metin=blok_skor,
+                max_genislik=metin_genislik,
+                max_yukseklik=170,
+                font_max=52,
+                font_min=28,
             )
-            ust_y = 35
-            draw.rounded_rectangle(
-                [kenar_x, ust_y, kenar_x + kutu_genislik, ust_y + kutu_h_s],
-                radius=16,
-                fill=(10, 20, 35, 215),
-            )
-            y_pos = ust_y + 16
-            for satir in satirlar_s:
-                draw.text((kenar_x + 30, y_pos), satir, font=font_s, fill=(255, 255, 255, 255))
-                y_pos += satir_h_s
-            ust_bitti_y = ust_y + kutu_h_s + 16
+            grad_alt = min(yukseklik // 2, toplam_h_s + 110)
+            _dikey_gradyan_ciz(overlay, 0, grad_alt, ust_alpha=155, alt_alpha=0)
 
-        if spiker_metni:
-            alt_sinir = yukseklik - 35
-            kullanilabilir_alt_h = max(140, alt_sinir - ust_bitti_y)
-            max_alt_h = min(420, kullanilabilir_alt_h)
-            font_a, satirlar_a, satir_h_a, kutu_h_a = _metin_kutusu_planla(
+            y_pos = 34
+            for satir in satirlar_s:
+                draw.text(
+                    (kenar_x, y_pos),
+                    satir,
+                    font=font_s,
+                    fill=(255, 255, 255, 255),
+                    stroke_width=3,
+                    stroke_fill=(0, 0, 0, 210),
+                )
+                y_pos += satir_h_s
+
+        # Alt bölüm: hafif şeffaf gradyan + konturlu spiker metni
+        if blok_spiker:
+            font_a, satirlar_a, satir_h_a, toplam_h_a = _metin_kutusu_planla(
                 draw=draw,
-                metin=spiker_metni,
-                max_genislik=kutu_genislik,
-                max_yukseklik=max_alt_h,
-                font_max=40,
+                metin=blok_spiker,
+                max_genislik=metin_genislik,
+                max_yukseklik=210,
+                font_max=38,
                 font_min=22,
-                pad_x=30,
-                pad_y=16,
             )
-            alt_y = alt_sinir - kutu_h_a
-            draw.rounded_rectangle(
-                [kenar_x, alt_y, kenar_x + kutu_genislik, alt_sinir],
-                radius=16,
-                fill=(10, 20, 35, 225),
-            )
-            y_pos = alt_y + 16
+            grad_ust = max(yukseklik // 2, yukseklik - (toplam_h_a + 120))
+            _dikey_gradyan_ciz(overlay, grad_ust, yukseklik, ust_alpha=0, alt_alpha=175)
+
+            y_pos = yukseklik - toplam_h_a - 42
             for satir in satirlar_a:
-                draw.text((kenar_x + 30, y_pos), satir, font=font_a, fill=(240, 248, 255, 255))
+                draw.text(
+                    (kenar_x, y_pos),
+                    satir,
+                    font=font_a,
+                    fill=(245, 250, 255, 255),
+                    stroke_width=2,
+                    stroke_fill=(0, 0, 0, 215),
+                )
                 y_pos += satir_h_a
 
         birlesik = Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
-        hedef = out_dir / f"frame_{idx:03d}.png"
+        hedef = out_dir / f"frame_{idx + 1:03d}.png"
         birlesik.save(hedef, "PNG")
         islenecekler.append(hedef)
 
@@ -416,14 +469,15 @@ def main() -> None:
         )
 
     kare_suresi_sn = 4
-    aktif_ses = ses_dosyasi_uret(spiker_metni, ses_dosyasi, len(gorseller), kare_suresi_sn)
+    print(f"Islenecek gorsel sayisi: {len(gorseller)}")
+    kareler = gorsellere_metin_ekle(gorseller, skorlu_dir, skor_metni, spiker_metni)
+
+    aktif_ses = ses_dosyasi_uret(spiker_metni, ses_dosyasi, len(kareler), kare_suresi_sn)
     if aktif_ses:
         print(f"Ses dosyasi olusturuldu: {aktif_ses} ({aktif_ses.stat().st_size} bayt)")
     else:
         print("Uyari: Ses dosyasi olusturulamadi; sessiz video olusturulacak.")
 
-    print(f"Islenecek gorsel sayisi: {len(gorseller)}")
-    gorsellere_metin_ekle(gorseller, skorlu_dir, skor_metni, spiker_metni)
     print("Kareler olusturuldu, FFmpeg baslatiliyor...")
     video_birlestir(skorlu_dir, aktif_ses, cikti_dosyasi, kare_suresi_sn=kare_suresi_sn)
 
