@@ -20,7 +20,7 @@ def _lig_adi_normalize(etiket: str) -> str:
     return LIG_TAKMA_ADLARI.get(temiz, temiz or "DIGER MACLAR")
 
 
-def _lig_bloklari_hazirla(skor_metni: str, spiker_metni: str) -> list[Tuple[str, str, str]]:
+def _lig_bloklari_hazirla(skor_metni: str, spiker_metni: str) -> list[tuple[str, str, str]]:
     """Dondurulen eleman: (lig_adi, skor_listesi_metni, spiker_metni)"""
     ham_skorlar = _parcalara_bol(skor_metni, cumle_modu=False)
     spikerler = _parcalara_bol(spiker_metni, cumle_modu=True)
