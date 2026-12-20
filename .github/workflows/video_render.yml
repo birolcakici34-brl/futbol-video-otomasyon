@@ -51,7 +51,7 @@ jobs:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-          YT_PRIVACY: unlisted
+          YT_PRIVACY: public
           YT_TITLE: "Gunluk Futbol Ozeti - ${{ github.run_number }}"
         run: |
           python -m pip install google-api-python-client google-auth google-auth-httplib2
