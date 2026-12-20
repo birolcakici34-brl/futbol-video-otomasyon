@@ -1,3 +1,4 @@
+import asyncio
 import glob
 import json
 import os
@@ -23,6 +24,14 @@ for _pattern in (
             sys.path.insert(0, _site)
 
 try:
+    import edge_tts  # type: ignore
+
+    EDGE_TTS_AVAILABLE = True
+except Exception:
+    edge_tts = None  # type: ignore
+    EDGE_TTS_AVAILABLE = False
+
+try:
     from gTTS import gTTS  # type: ignore
 
     GTTS_AVAILABLE = True
@@ -36,6 +45,8 @@ except Exception as exc:
 SHEET_NAME = "futbol_otomasyon"
 WORKSHEET_NAME = "Videolar"
 SA_ENV_VAR = "GDRIVE_SERVICE_ACCOUNT_JSON"
+EDGE_VOICE = os.environ.get("TTS_VOICE", "tr-TR-AhmetNeural").strip() or "tr-TR-AhmetNeural"
+MAC_SAYFA_BOYUTU = 4
 
 LIG_TAKMA_ADLARI = {
     "PL": "PREMIER LIG",
@@ -97,7 +108,29 @@ def sheets_metinlerini_al(
     return skor_metni, spiker_metni
 
 
-def _sessiz_ses_uret(ses_dosyasi: Path, sure_sn: int = 12) -> Optional[Path]:
+def _medya_suresi_al(dosya: Path) -> float:
+    if not dosya.exists() or dosya.stat().st_size == 0:
+        return 0.0
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        str(dosya),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode == 0:
+        try:
+            return max(0.0, float(res.stdout.strip()))
+        except ValueError:
+            pass
+    return 0.0
+
+
+def _sessiz_ses_uret(ses_dosyasi: Path, sure_sn: float = 55.0) -> Optional[Path]:
     cmd = [
         "ffmpeg",
         "-y",
@@ -106,7 +139,7 @@ def _sessiz_ses_uret(ses_dosyasi: Path, sure_sn: int = 12) -> Optional[Path]:
         "-i",
         "anullsrc=r=44100:cl=mono",
         "-t",
-        str(sure_sn),
+        f"{max(6.0, sure_sn):.2f}",
         "-c:a",
         "libmp3lame",
         "-b:a",
@@ -119,12 +152,17 @@ def _sessiz_ses_uret(ses_dosyasi: Path, sure_sn: int = 12) -> Optional[Path]:
     return None
 
 
+async def _edge_tts_kaydet(metin: str, ses_dosyasi: Path, voice: str) -> None:
+    communicate = edge_tts.Communicate(text=metin, voice=voice, rate="+0%")
+    await communicate.save(str(ses_dosyasi))
+
+
 def _espeak_ses_uret(metin: str, ses_dosyasi: Path) -> Optional[Path]:
     if not shutil.which("espeak-ng"):
         return None
     wav_dosyasi = ses_dosyasi.with_suffix(".wav")
     res = subprocess.run(
-        ["espeak-ng", "-v", "tr", "-s", "155", "-w", str(wav_dosyasi), metin],
+        ["espeak-ng", "-v", "tr", "-s", "145", "-w", str(wav_dosyasi), metin],
         capture_output=True,
         text=True,
     )
@@ -151,24 +189,29 @@ def _espeak_ses_uret(metin: str, ses_dosyasi: Path) -> Optional[Path]:
     return None
 
 
-def ses_dosyasi_uret(
-    spiker_metni: str,
-    ses_dosyasi: Path,
-    toplam_sure_sn: float,
-) -> Optional[Path]:
+def ses_dosyasi_uret(spiker_metni: str, ses_dosyasi: Path, hedef_sure_sn: float) -> Optional[Path]:
     ses_dosyasi.parent.mkdir(parents=True, exist_ok=True)
     metin = " ".join(spiker_metni.split()).strip()
-    yedek_sure = max(6, int(toplam_sure_sn))
 
     if not metin:
         print("Uyari: Spiker metni bos, sessiz yedek sese geciliyor.")
-        return _sessiz_ses_uret(ses_dosyasi, sure_sn=yedek_sure)
+        return _sessiz_ses_uret(ses_dosyasi, sure_sn=hedef_sure_sn)
+
+    if EDGE_TTS_AVAILABLE:
+        try:
+            asyncio.run(_edge_tts_kaydet(metin, ses_dosyasi, EDGE_VOICE))
+            if ses_dosyasi.exists() and ses_dosyasi.stat().st_size > 0:
+                print(f"Bilgi: Ses edge-tts ({EDGE_VOICE}) ile uretildi.")
+                return ses_dosyasi
+        except Exception as exc:
+            print(f"Uyari: edge-tts basarisiz ({exc}), gTTS deneniyor.")
 
     if GTTS_AVAILABLE:
         try:
             tts = gTTS(text=metin, lang="tr", slow=False)
             tts.save(str(ses_dosyasi))
             if ses_dosyasi.exists() and ses_dosyasi.stat().st_size > 0:
+                print("Bilgi: Ses gTTS ile uretildi.")
                 return ses_dosyasi
         except Exception as exc:
             print(f"Uyari: gTTS ses uretimi basarisiz ({exc}), espeak-ng deneniyor.")
@@ -181,7 +224,7 @@ def ses_dosyasi_uret(
         return espeak_cikti
 
     print("Uyari: Ses uretilemedi, sessiz yedek sese geciliyor.")
-    return _sessiz_ses_uret(ses_dosyasi, sure_sn=yedek_sure)
+    return _sessiz_ses_uret(ses_dosyasi, sure_sn=hedef_sure_sn)
 
 
 def _font_yukle(boyut: int):
@@ -207,24 +250,19 @@ def _metin_genisligi(draw: ImageDraw.ImageDraw, metin: str, font) -> int:
 
 def _satirlara_bol(draw: ImageDraw.ImageDraw, metin: str, font, max_genislik: int) -> list[str]:
     satirlar: list[str] = []
-    paragraflar = metin.split("\n")
-
-    for paragraf in paragraflar:
+    for paragraf in metin.split("\n"):
         kelimeler = " ".join(paragraf.split()).split()
         if not kelimeler:
             continue
-
         aktif = ""
         for kelime in kelimeler:
             aday = f"{aktif} {kelime}".strip()
             if _metin_genisligi(draw, aday, font) <= max_genislik:
                 aktif = aday
                 continue
-
             if aktif:
                 satirlar.append(aktif)
                 aktif = ""
-
             if _metin_genisligi(draw, kelime, font) <= max_genislik:
                 aktif = kelime
             else:
@@ -238,10 +276,8 @@ def _satirlara_bol(draw: ImageDraw.ImageDraw, metin: str, font, max_genislik: in
                             satirlar.append(parca)
                         parca = ch
                 aktif = parca
-
         if aktif:
             satirlar.append(aktif)
-
     return satirlar
 
 
@@ -252,7 +288,7 @@ def _metin_kutusu_planla(
     max_yukseklik: int,
     font_max: int,
     font_min: int,
-    satir_carpani: float = 1.26,
+    satir_carpani: float = 1.28,
 ):
     secilen_font = _font_yukle(font_min)
     secilen_satirlar: list[str] = []
@@ -293,17 +329,14 @@ def _parcalara_bol(metin: str, cumle_modu: bool = False) -> list[str]:
     temiz = (metin or "").strip()
     if not temiz:
         return []
-
     if "|" in temiz or "\n" in temiz:
         parcalar = [p.strip() for p in re.split(r"[|\n]+", temiz) if p.strip()]
         if parcalar:
             return parcalar
-
     if cumle_modu:
         cumleler = [c.strip() for c in re.split(r"(?<=[.!?])\s+", temiz) if c.strip()]
         if cumleler:
             return cumleler
-
     return [temiz]
 
 
@@ -313,8 +346,12 @@ def _lig_adi_normalize(etiket: str) -> str:
     return LIG_TAKMA_ADLARI.get(temiz, temiz or "DIGER MACLAR")
 
 
-def _lig_bloklari_hazirla(skor_metni: str, spiker_metni: str) -> list[tuple[str, str, str]]:
-    """Dondurulen eleman: (lig_adi, skor_listesi_metni, spiker_metni)"""
+def _lig_sayfalari_hazirla(
+    skor_metni: str,
+    spiker_metni: str,
+    sayfa_boyutu: int = MAC_SAYFA_BOYUTU,
+) -> list[tuple[str, str, str, int]]:
+    """Dondurulen eleman: (baslik, skor_metni_sayfa, spiker_metni_sayfa, mac_sayisi)"""
     ham_skorlar = _parcalara_bol(skor_metni, cumle_modu=False)
     spikerler = _parcalara_bol(spiker_metni, cumle_modu=True)
 
@@ -345,18 +382,26 @@ def _lig_bloklari_hazirla(skor_metni: str, spiker_metni: str) -> list[tuple[str,
         sira = ["GENEL OZET"]
         gruplar["GENEL OZET"] = [skor_metni.strip()] if skor_metni.strip() else []
 
-    lig_sayisi = len(sira)
-    spiker_gruplari = [""] * lig_sayisi
+    sayfalar: list[tuple[str, str, list[str]]] = []
+    for lig in sira:
+        maclar = gruplar[lig] or [""]
+        parca_sayisi = max(1, (len(maclar) + sayfa_boyutu - 1) // sayfa_boyutu)
+        for p_idx in range(parca_sayisi):
+            dilim = [m for m in maclar[p_idx * sayfa_boyutu : (p_idx + 1) * sayfa_boyutu] if m]
+            baslik = lig if parca_sayisi == 1 else f"{lig} ({p_idx + 1}/{parca_sayisi})"
+            sayfalar.append((baslik, "\n".join(dilim), dilim))
+
+    toplam_sayfa = len(sayfalar)
+    spiker_sayfalari = [""] * toplam_sayfa
     if spikerler:
         for i, cumle in enumerate(spikerler):
-            hedef_idx = min(i * lig_sayisi // len(spikerler), lig_sayisi - 1)
-            spiker_gruplari[hedef_idx] = f"{spiker_gruplari[hedef_idx]} {cumle}".strip()
+            hedef = min(i * toplam_sayfa // len(spikerler), toplam_sayfa - 1)
+            spiker_sayfalari[hedef] = f"{spiker_sayfalari[hedef]} {cumle}".strip()
 
-    sonuc: list[tuple[str, str, str]] = []
-    for idx, lig in enumerate(sira):
-        skor_metni_lig = "\n".join(gruplar[lig])
-        sonuc.append((lig, skor_metni_lig, spiker_gruplari[idx]))
-    return sonuc
+    return [
+        (baslik, skor_sayfa, spiker_sayfalari[idx], len(dilim))
+        for idx, (baslik, skor_sayfa, dilim) in enumerate(sayfalar)
+    ]
 
 
 def _dikey_gradyan_ciz(overlay: Image.Image, y0: int, y1: int, ust_alpha: int, alt_alpha: int) -> None:
@@ -383,12 +428,10 @@ def gorsellere_metin_ekle(
     kenar_x = 70
     metin_genislik = genislik - 2 * kenar_x
 
-    bloklar = _lig_bloklari_hazirla(skor_metni, spiker_metni)
-    toplam_kare = len(bloklar)
+    sayfalar = _lig_sayfalari_hazirla(skor_metni, spiker_metni, sayfa_boyutu=MAC_SAYFA_BOYUTU)
+    print(f"Olusturulacak sayfa sayisi: {len(sayfalar)} (gorsel={len(gorsel_yollari)})")
 
-    print(f"Olusturulacak lig karesi sayisi: {toplam_kare} (gorsel={len(gorsel_yollari)})")
-
-    for idx, (lig_adi, lig_skorlar, lig_spiker) in enumerate(bloklar):
+    for idx, (baslik, lig_skorlar, lig_spiker, mac_sayisi) in enumerate(sayfalar):
         img_path = gorsel_yollari[idx % len(gorsel_yollari)]
 
         with Image.open(img_path) as im:
@@ -397,33 +440,30 @@ def gorsellere_metin_ekle(
         overlay = Image.new("RGBA", (genislik, yukseklik), (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay, "RGBA")
 
-        # Üst bölüm: Lig adı + maç skorları (şeffaf gradyan üzerinde)
         ust_icerik_h = 0
-        if lig_adi:
+        font_l, satirlar_l, satir_h_l = None, [], 0
+        if baslik:
             font_l, satirlar_l, satir_h_l, toplam_h_l = _metin_kutusu_planla(
                 draw=draw,
-                metin=lig_adi,
+                metin=baslik,
                 max_genislik=metin_genislik,
                 max_yukseklik=90,
                 font_max=54,
-                font_min=32,
+                font_min=34,
             )
             ust_icerik_h += toplam_h_l + 18
-        else:
-            font_l, satirlar_l, satir_h_l = None, [], 0
 
+        font_s, satirlar_s, satir_h_s = None, [], 0
         if lig_skorlar:
             font_s, satirlar_s, satir_h_s, toplam_h_s = _metin_kutusu_planla(
                 draw=draw,
                 metin=lig_skorlar,
                 max_genislik=metin_genislik,
-                max_yukseklik=320,
-                font_max=40,
-                font_min=24,
+                max_yukseklik=300,
+                font_max=42,
+                font_min=26,
             )
             ust_icerik_h += toplam_h_s
-        else:
-            font_s, satirlar_s, satir_h_s = None, [], 0
 
         if ust_icerik_h > 0:
             grad_alt = min(yukseklik // 2 + 120, ust_icerik_h + 120)
@@ -455,7 +495,6 @@ def gorsellere_metin_ekle(
                 )
                 y_pos += satir_h_s
 
-        # Alt bölüm: Spiker metni (şeffaf gradyan üzerinde)
         if lig_spiker:
             font_a, satirlar_a, satir_h_a, toplam_h_a = _metin_kutusu_planla(
                 draw=draw,
@@ -484,8 +523,8 @@ def gorsellere_metin_ekle(
         hedef = out_dir / f"frame_{idx + 1:03d}.png"
         birlesik.save(hedef, "PNG")
 
-        mac_sayisi = len([m for m in lig_skorlar.split("\n") if m.strip()])
-        sure_sn = max(5.0, min(12.0, 3.5 + mac_sayisi * 1.4))
+        # 4'lu sayfalarda ~55 sn bandina yaklasmak icin dengeli sure
+        sure_sn = max(7.0, min(16.0, 5.5 + mac_sayisi * 1.9))
         islenecekler.append((hedef, sure_sn))
 
     return islenecekler
@@ -499,13 +538,13 @@ def video_birlestir(
     cikti_dosyasi.parent.mkdir(parents=True, exist_ok=True)
     concat_dosyasi = cikti_dosyasi.parent / "concat_listesi.txt"
 
+    toplam_video_sn = sum(sure for _, sure in kare_sure_listesi)
     satirlar: list[str] = []
     for kare_yolu, sure_sn in kare_sure_listesi:
         satirlar.append(f"file '{kare_yolu.resolve().as_posix()}'")
         satirlar.append(f"duration {sure_sn:.2f}")
     if kare_sure_listesi:
         satirlar.append(f"file '{kare_sure_listesi[-1][0].resolve().as_posix()}'")
-
     concat_dosyasi.write_text("\n".join(satirlar), encoding="utf-8")
 
     cmd = [
@@ -520,7 +559,24 @@ def video_birlestir(
     ]
 
     if ses_dosyasi and ses_dosyasi.exists() and ses_dosyasi.stat().st_size > 0:
-        cmd.extend(["-i", str(ses_dosyasi), "-c:a", "aac", "-b:a", "192k", "-shortest"])
+        ses_sn = _medya_suresi_al(ses_dosyasi)
+        cmd.extend(["-i", str(ses_dosyasi)])
+        if ses_sn > 0 and ses_sn < toplam_video_sn:
+            # Ses kisa kalirsa videoyu kesmek yerine sonuna sessizlik ekle
+            cmd.extend(
+                [
+                    "-af",
+                    f"apad=whole_dur={toplam_video_sn:.2f}",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-t",
+                    f"{toplam_video_sn:.2f}",
+                ]
+            )
+        else:
+            cmd.extend(["-c:a", "aac", "-b:a", "192k", "-shortest"])
 
     cmd.extend(
         [
@@ -551,6 +607,7 @@ def main() -> None:
 
     print(f"Calisma dizini: {kok_dizin}")
     print(f"Gorsel klasoru: {images_dir}")
+    print(f"edge-tts kullanilabilir mi: {EDGE_TTS_AVAILABLE} (ses: {EDGE_VOICE})")
     print(f"gTTS kullanilabilir mi: {GTTS_AVAILABLE}")
 
     skor_metni, spiker_metni = sheets_metinlerini_al()
