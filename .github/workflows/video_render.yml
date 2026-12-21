@@ -24,11 +24,15 @@ jobs:
       - name: FFmpeg ve Kutuphaneleri Kur
         run: |
           set -e
+          which -a python python3 pip || true
+          echo "PATH=$PATH"
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng python3-venv
-          python -m venv .venv
+          rm -rf .venv
+          python3 -m venv .venv
           .venv/bin/python -m pip install --upgrade pip
           .venv/bin/python -m pip install pillow gspread google-auth google-api-python-client gTTS
+          .venv/bin/python -m pip show gTTS
           .venv/bin/python -c "import gTTS; print('gTTS OK')"
 
       - name: Videoyu Uret
