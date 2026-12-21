@@ -16,6 +16,12 @@ jobs:
       - name: Depoyu Cek
         uses: actions/checkout@v4
 
+      - name: Python 3.11 Kur
+        id: setup-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
       - name: FFmpeg ve Kutuphaneleri Kur
         run: |
           set -e
@@ -33,17 +39,22 @@ jobs:
           echo "WORK_DIR=$WORK_DIR"
           cd "$WORK_DIR"
 
+          PY311="${{ steps.setup-python.outputs.python-path }}"
+          echo "PY311=$PY311"
+          "$PY311" --version
+
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng python3-pip python3-venv
+          sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng python3-venv
 
           rm -rf .venv .deps
-          python3 -m venv .venv
+          "$PY311" -m venv .venv
           VENV_PY="$WORK_DIR/.venv/bin/python"
 
           "$VENV_PY" -m pip install --upgrade pip
-          "$VENV_PY" -m pip install pillow gspread google-auth google-api-python-client gTTS "cryptography<47"
+          "$VENV_PY" -m pip install --no-cache-dir pillow gspread google-auth google-api-python-client gTTS "cryptography<47"
           "$VENV_PY" -m pip show gTTS
-          "$VENV_PY" -c "import sys, gTTS; print('EXE:', sys.executable); print('FILE:', gTTS.__file__)"
+          ls -la "$WORK_DIR/.venv/lib"/python*/site-packages | grep -i gtts || true
+          "$VENV_PY" -c "import sys; print('EXE:', sys.executable); import gTTS; print('FILE:', gTTS.__file__)"
 
       - name: Videoyu Uret
         env:
