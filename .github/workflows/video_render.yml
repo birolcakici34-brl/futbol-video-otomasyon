@@ -30,19 +30,19 @@ jobs:
             WORK_DIR="$(cd "$(dirname "$FOUND_SCRIPT")" && pwd)"
           fi
 
-          echo "WORK_DIR=$WORK_DIR"
           cd "$WORK_DIR"
-
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng python3-pip
+          sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng python3-venv
 
-          DEPS_DIR="$WORK_DIR/.deps"
-          rm -rf "$DEPS_DIR"
-          python3 -m pip install --break-system-packages --upgrade --target "$DEPS_DIR" \
-            pillow gspread google-auth google-api-python-client gTTS
+          rm -rf .venv .deps
+          python3 -m venv .venv
+          VENV_PY="$WORK_DIR/.venv/bin/python"
 
-          export PYTHONPATH="$DEPS_DIR"
-          python3 -c "import sys, gTTS; print('EXE:', sys.executable); print('FILE:', gTTS.__file__)"
+          "$VENV_PY" -m pip install --upgrade pip
+          "$VENV_PY" -m pip install pillow gspread google-auth google-api-python-client gTTS
+          "$VENV_PY" -m pip show gTTS
+          "$VENV_PY" -c "import sys, gTTS; print('EXE:', sys.executable); print('FILE:', gTTS.__file__)"
+
 
       - name: Videoyu Uret
         env:
