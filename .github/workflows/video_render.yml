@@ -19,10 +19,6 @@ jobs:
       - name: FFmpeg ve Kutuphaneleri Kur
         run: |
           set -e
-          echo "PWD=$(pwd)"
-          echo "GITHUB_WORKSPACE=${GITHUB_WORKSPACE}"
-          ls -la
-
           if [ -f "video_uret.py" ]; then
             WORK_DIR="$(pwd)"
           else
@@ -37,16 +33,15 @@ jobs:
           echo "WORK_DIR=$WORK_DIR"
           cd "$WORK_DIR"
 
-          which -a python python3 pip3 || true
-          python3 --version
-          echo "PATH=$PATH"
-
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng python3-pip
 
-          python3 -m pip install --break-system-packages --upgrade pip
-          python3 -m pip install --break-system-packages pillow gspread google-auth google-api-python-client gTTS
-          python3 -m pip show gTTS
+          DEPS_DIR="$WORK_DIR/.deps"
+          rm -rf "$DEPS_DIR"
+          python3 -m pip install --break-system-packages --upgrade --target "$DEPS_DIR" \
+            pillow gspread google-auth google-api-python-client gTTS
+
+          export PYTHONPATH="$DEPS_DIR"
           python3 -c "import sys, gTTS; print('EXE:', sys.executable); print('FILE:', gTTS.__file__)"
 
       - name: Videoyu Uret
@@ -67,7 +62,7 @@ jobs:
           fi
 
           cd "$WORK_DIR"
-          echo "Calistirilan dosya: $WORK_DIR/video_uret.py"
+          export PYTHONPATH="$WORK_DIR/.deps"
           python3 -u "$WORK_DIR/video_uret.py"
 
       - name: Video ve Meta Artifact Olarak Sakla
@@ -104,6 +99,6 @@ jobs:
           fi
 
           cd "$WORK_DIR"
+          export PYTHONPATH="$WORK_DIR/.deps"
           export VIDEO_PATH="$WORK_DIR/output/gunluk_ozet.mp4"
-          echo "Calistirilan dosya: $WORK_DIR/youtube_yukle.py"
           python3 -u "$WORK_DIR/youtube_yukle.py"
