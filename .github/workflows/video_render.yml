@@ -50,17 +50,20 @@ jobs:
 
           rm -rf .venv
           python3 -m venv .venv
-          VENV_PY="$WORK_DIR/.venv/bin/python"
+          export VIRTUAL_ENV="$WORK_DIR/.venv"
+          export PATH="$VIRTUAL_ENV/bin:$PATH"
+          VENV_PY="$VIRTUAL_ENV/bin/python"
 
           if [ ! -x "$VENV_PY" ]; then
             echo "Venv python bulunamadi: $VENV_PY"
             exit 1
           fi
 
+          which -a python python3 pip || true
           "$VENV_PY" -m pip install --upgrade pip
           "$VENV_PY" -m pip install pillow gspread google-auth google-api-python-client gTTS
           "$VENV_PY" -m pip show gTTS
-          "$VENV_PY" -c "import gTTS, os; print('gTTS OK:', gTTS.__file__)"
+          "$VENV_PY" -c "import gTTS; print('gTTS OK:', gTTS.__file__)"
 
       - name: Videoyu Uret
         env:
@@ -80,7 +83,9 @@ jobs:
           fi
 
           cd "$WORK_DIR"
-          VENV_PY="$WORK_DIR/.venv/bin/python"
+          export VIRTUAL_ENV="$WORK_DIR/.venv"
+          export PATH="$VIRTUAL_ENV/bin:$PATH"
+          VENV_PY="$VIRTUAL_ENV/bin/python"
           echo "Calistirilan dosya: $WORK_DIR/video_uret.py"
           "$VENV_PY" -u "$WORK_DIR/video_uret.py"
 
@@ -118,7 +123,9 @@ jobs:
           fi
 
           cd "$WORK_DIR"
-          VENV_PY="$WORK_DIR/.venv/bin/python"
+          export VIRTUAL_ENV="$WORK_DIR/.venv"
+          export PATH="$VIRTUAL_ENV/bin:$PATH"
+          VENV_PY="$VIRTUAL_ENV/bin/python"
           export VIDEO_PATH="$WORK_DIR/output/gunluk_ozet.mp4"
           echo "Calistirilan dosya: $WORK_DIR/youtube_yukle.py"
           "$VENV_PY" -u "$WORK_DIR/youtube_yukle.py"
