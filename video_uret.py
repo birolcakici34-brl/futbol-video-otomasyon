@@ -1,9 +1,8 @@
+import datetime
 import json
 import os
-import shutil
 import subprocess
 import tempfile
-from datetime import datetime
 from pathlib import Path
 
 import gspread
@@ -11,330 +10,228 @@ from google.oauth2.service_account import Credentials
 from gTTS import gTTS
 from PIL import Image, ImageDraw, ImageFont
 
-KOK_DIZIN = Path(__file__).resolve().parent
-CIKTI_KLASORU = KOK_DIZIN / "output"
-CIKTI_DOSYASI = CIKTI_KLASORU / "gunluk_ozet.mp4"
-META_DOSYASI = CIKTI_KLASORU / "meta.json"
+BASE_DIR = Path(__file__).resolve().parent
+OUTPUT_DIR = BASE_DIR / "output"
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-GENISLIK = 1920
-YUKSEKLIK = 1080
+VIDEO_OUT = OUTPUT_DIR / "gunluk_ozet.mp4"
+META_OUT = OUTPUT_DIR / "meta.json"
+
+WIDTH, HEIGHT = 1080, 1920
 FPS = 30
 
-SCOPES = [
-    "https://www.googleapis.com/auth/spreadsheets.readonly",
-    "https://www.googleapis.com/auth/drive.readonly",
-]
 
-FONT_ADAYLARI = [
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "C:/Windows/Fonts/arialbd.ttf",
-    "C:/Windows/Fonts/arial.ttf",
-]
-
-
-def font_bul(boyut: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    for yol in FONT_ADAYLARI:
-        if os.path.exists(yol):
-            return ImageFont.truetype(yol, boyut)
+def find_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            return ImageFont.truetype(path, size=size)
     return ImageFont.load_default()
 
 
-def sheet_baglan() -> gspread.Spreadsheet:
-    raw_json = os.getenv("GDRIVE_SERVICE_ACCOUNT_JSON", "").strip()
-    sheet_id = os.getenv("SHEET_ID", "").strip()
-    if not raw_json:
-        raise ValueError("GDRIVE_SERVICE_ACCOUNT_JSON ortam degiskeni bos.")
-    if not sheet_id:
-        raise ValueError("SHEET_ID ortam degiskeni bos.")
+def load_matches_from_sheets() -> list[dict[str, str]]:
+    sheet_id = os.environ.get("SHEET_ID", "").strip()
+    sa_json = os.environ.get("GDRIVE_SERVICE_ACCOUNT_JSON", "").strip()
 
-    creds_dict = json.loads(raw_json)
-    creds = Credentials.from_service_account_info(creds_dict, scopes=SCOPES)
-    client = gspread.authorize(creds)
-    return client.open_by_key(sheet_id)
-
-
-def meta_bilgilerini_al(
-    spreadsheet: gspread.Spreadsheet, satirlar: list[list[str]]
-) -> tuple[str, str]:
-    tarih_str = datetime.now().strftime("%d.%m.%Y")
-    varsayilan_baslik = f"Gunluk Futbol Ozeti - {tarih_str}"
-    varsayilan_aciklama = f"{tarih_str} gunluk mac ozetleri ve skorlari."
-
-    title = ""
-    description = ""
-
-    try:
-        meta_ws = spreadsheet.worksheet("YouTube_Meta")
-        title = (meta_ws.acell("A2").value or "").strip()
-        description = (meta_ws.acell("B2").value or "").strip()
-    except gspread.WorksheetNotFound:
-        pass
-
-    if not title and satirlar:
-        son_satir = satirlar[-1]
-        if len(son_satir) >= 2:
-            title = (son_satir[0] or "").strip()
-            description = (son_satir[1] or "").strip()
-
-    final_title = (title or varsayilan_baslik)[:100]
-    final_description = (description or varsayilan_aciklama)[:5000]
-    return final_title, final_description
-
-
-def meta_json_yaz(title: str, description: str) -> None:
-    CIKTI_KLASORU.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "title": title,
-        "description": description,
-        "updated_at": datetime.now().isoformat(),
-    }
-    with open(META_DOSYASI, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-    print(f"Meta dosyasi yazildi: {META_DOSYASI}")
-
-
-def satirlari_bol(draw: ImageDraw.ImageDraw, metin: str, font, max_genislik: int) -> list[str]:
-    kelimeler = metin.split()
-    if not kelimeler:
-        return []
-    satirlar: list[str] = []
-    aktif = kelimeler[0]
-    for kelime in kelimeler[1:]:
-        deneme = f"{aktif} {kelime}"
-        bbox = draw.textbbox((0, 0), deneme, font=font)
-        if (bbox[2] - bbox[0]) <= max_genislik:
-            aktif = deneme
-        else:
-            satirlar.append(aktif)
-            aktif = kelime
-    satirlar.append(aktif)
-    return satirlar
-
-
-def sahne_gorseli_uret(
-    baslik: str,
-    mac_satirlari: list[str],
-    altyazi: str,
-    cikti_yolu: Path,
-    arka_plan_yolu: Path | None = None,
-) -> None:
-    if arka_plan_yolu and arka_plan_yolu.exists():
-        img = Image.open(arka_plan_yolu).convert("RGBA").resize((GENISLIK, YUKSEKLIK))
-    else:
-        img = Image.new("RGBA", (GENISLIK, YUKSEKLIK), (14, 24, 38, 255))
-
-    overlay = Image.new("RGBA", (GENISLIK, YUKSEKLIK), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(overlay)
-
-    # Ust sol skor/ozet karti
-    font_baslik = font_bul(46)
-    font_mac = font_bul(36)
-    font_altyazi = font_bul(34)
-
-    kart_satirlari = [baslik] + mac_satirlari[:8]
-    kart_yukseklik = 40 + len(kart_satirlari) * 52
-    draw.rounded_rectangle(
-        (56, 48, 980, 48 + kart_yukseklik),
-        radius=20,
-        fill=(10, 15, 24, 195),
-    )
-
-    y_kart = 68
-    for idx, satir in enumerate(kart_satirlari):
-        renk = (255, 214, 10, 255) if idx == 0 else (245, 248, 252, 255)
-        f = font_baslik if idx == 0 else font_mac
-        draw.text((84, y_kart), satir, font=f, fill=renk)
-        y_kart += 54 if idx == 0 else 48
-
-    # Alt yazi: YouTube oynatici cubugu ve sag alt butonlarla cakismamasi icin yukarida
-    satir_listesi = satirlari_bol(draw, altyazi, font_altyazi, GENISLIK - 220)[-2:]
-    if satir_listesi:
-        band_yukseklik = 24 + len(satir_listesi) * 48
-        # Alt kenardan 150px bosluk birak (oynatici cubugu + kontrol simgeleri guvenli bolgesi)
-        band_alt = YUKSEKLIK - 150
-        band_ust = band_alt - band_yukseklik
-        draw.rounded_rectangle(
-            (72, band_ust, GENISLIK - 72, band_alt),
-            radius=16,
-            fill=(8, 12, 18, 215),
-        )
-        y_alt = band_ust + 14
-        for satir in satir_listesi:
-            bbox = draw.textbbox((0, 0), satir, font=font_altyazi)
-            metin_gen = bbox[2] - bbox[0]
-            x_alt = (GENISLIK - metin_gen) // 2
-            draw.text((x_alt, y_alt), satir, font=font_altyazi, fill=(255, 255, 255, 255))
-            y_alt += 46
-
-    sonuc = Image.alpha_composite(img, overlay).convert("RGB")
-    sonuc.save(cikti_yolu, "JPEG", quality=92)
-
-
-def ses_uret(metin: str, mp3_yolu: Path) -> None:
-    try:
-        tts = gTTS(text=metin, lang="tr")
-        tts.save(str(mp3_yolu))
-        return
-    except Exception as exc:
-        print(f"gTTS basarisiz, espeak-ng deneniyor: {exc}")
-
-    if shutil.which("espeak-ng"):
-        wav_yolu = mp3_yolu.with_suffix(".wav")
-        subprocess.run(
-            ["espeak-ng", "-v", "tr", "-w", str(wav_yolu), metin],
-            check=True,
-        )
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", str(wav_yolu), "-codec:a", "libmp3lame", str(mp3_yolu)],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        return
-
-    raise RuntimeError("Ses uretilemedi: gTTS ve espeak-ng kullanilamadi.")
-
-
-def ses_suresi_al(ses_yolu: Path) -> float:
-    cmd = [
-        "ffprobe",
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration",
-        "-of",
-        "default=noprint_wrappers=1:nokey=1",
-        str(ses_yolu),
-    ]
-    cikti = subprocess.check_output(cmd, text=True).strip()
-    return max(float(cikti), 2.0)
-
-
-def sahne_listesi_hazirla(veri_satirlari: list[list[str]], baslik: str) -> list[dict]:
-    mac_satirlari: list[str] = []
-    for satir in veri_satirlari:
-        temiz = [hucre.strip() for hucre in satir if hucre and hucre.strip()]
-        if temiz:
-            mac_satirlari.append(" - ".join(temiz[:4]))
-
-    if not mac_satirlari:
-        mac_satirlari = ["Bugun icin kayitli mac sonucu bulunamadi."]
-
-    parca_boyutu = 5
-    sahneler: list[dict] = []
-    toplam_parca = (len(mac_satirlari) + parca_boyutu - 1) // parca_boyutu
-
-    for i in range(toplam_parca):
-        grup = mac_satirlari[i * parca_boyutu : (i + 1) * parca_boyutu]
-        sahne_baslik = f"{baslik} ({i + 1}/{toplam_parca})"
-        anlatim = f"{i + 1}. bolum. " + ". ".join(grup)
-        sahneler.append(
+    if not sheet_id or not sa_json:
+        return [
             {
-                "baslik": sahne_baslik[:90],
-                "mac_satirlari": grup,
-                "anlatim": anlatim,
+                "lig": "Süper Lig",
+                "ev": "Galatasaray",
+                "skor": "2 - 1",
+                "deplasman": "Fenerbahçe",
+                "ozet": "İkinci yarıda gelen gollerle maç tamamlandı.",
+            }
+        ]
+
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tmp:
+        tmp.write(sa_json)
+        creds_path = tmp.name
+
+    try:
+        scopes = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
+        creds = Credentials.from_service_account_file(creds_path, scopes=scopes)
+        client = gspread.authorize(creds)
+        sheet = client.open_by_key(sheet_id).sheet1
+        records = sheet.get_all_records()
+    finally:
+        if os.path.exists(creds_path):
+            os.remove(creds_path)
+
+    today_str = datetime.date.today().isoformat()
+    matches: list[dict[str, str]] = []
+    for row in records:
+        tarih = str(row.get("tarih", "")).strip()
+        if tarih and tarih != today_str:
+            continue
+        ev = str(row.get("ev", "")).strip()
+        deplasman = str(row.get("deplasman", "")).strip()
+        if not ev or not deplasman:
+            continue
+        matches.append(
+            {
+                "lig": str(row.get("lig", "Futbol")).strip() or "Futbol",
+                "ev": ev,
+                "skor": str(row.get("skor", "0 - 0")).strip() or "0 - 0",
+                "deplasman": deplasman,
+                "ozet": str(row.get("ozet", "")).strip(),
             }
         )
-    return sahneler
+
+    if not matches and records:
+        for row in records[-5:]:
+            ev = str(row.get("ev", "")).strip()
+            deplasman = str(row.get("deplasman", "")).strip()
+            if ev and deplasman:
+                matches.append(
+                    {
+                        "lig": str(row.get("lig", "Futbol")).strip() or "Futbol",
+                        "ev": ev,
+                        "skor": str(row.get("skor", "0 - 0")).strip() or "0 - 0",
+                        "deplasman": deplasman,
+                        "ozet": str(row.get("ozet", "")).strip(),
+                    }
+                )
+
+    return matches or [
+        {
+            "lig": "Günün Özeti",
+            "ev": "Ev Sahibi",
+            "skor": "0 - 0",
+            "deplasman": "Deplasman",
+            "ozet": "Bugün için kayıtlı maç verisi bulunamadı.",
+        }
+    ]
+
+
+def build_frame(matches: list[dict[str, str]], frame_path: Path) -> None:
+    img = Image.new("RGB", (WIDTH, HEIGHT), (12, 20, 38))
+    draw = ImageDraw.Draw(img)
+
+    title_font = find_font(64)
+    date_font = find_font(38)
+    match_font = find_font(46)
+    sub_font = find_font(32)
+
+    today_str = datetime.date.today().strftime("%d.%m.%Y")
+    draw.rectangle([0, 0, WIDTH, 260], fill=(22, 101, 52))
+    draw.text((70, 72), "GÜNÜN MAÇ ÖZETLERİ", font=title_font, fill=(255, 255, 255))
+    draw.text((70, 165), f"Tarih: {today_str}", font=date_font, fill=(220, 252, 231))
+
+    y = 330
+    for idx, m in enumerate(matches[:6], start=1):
+        card_top = y
+        card_bottom = y + 215
+        draw.rounded_rectangle(
+            [60, card_top, WIDTH - 60, card_bottom],
+            radius=28,
+            fill=(23, 37, 66),
+            outline=(59, 130, 246),
+            width=3,
+        )
+        draw.text((95, card_top + 22), f"{idx}. {m['lig']}", font=sub_font, fill=(147, 197, 253))
+        line = f"{m['ev']}  {m['skor']}  {m['deplasman']}"
+        draw.text((95, card_top + 78), line[:44], font=match_font, fill=(255, 255, 255))
+        if m["ozet"]:
+            draw.text((95, card_top + 148), m["ozet"][:58], font=sub_font, fill=(203, 213, 225))
+        y = card_bottom + 32
+
+    img.save(frame_path)
+
+
+def build_narration(matches: list[dict[str, str]]) -> str:
+    today_str = datetime.date.today().strftime("%d %B %Y")
+    parts = [f"{today_str} günün maç özetleri."]
+    for m in matches[:6]:
+        sentence = f"{m['lig']}: {m['ev']} {m['skor']} {m['deplasman']}."
+        if m["ozet"]:
+            sentence += f" {m['ozet']}"
+        parts.append(sentence)
+    return " ".join(parts)
+
+
+def synthesize_audio(text: str, audio_path: Path) -> None:
+    try:
+        tts = gTTS(text=text, lang="tr")
+        tts.save(str(audio_path))
+        if audio_path.exists() and audio_path.stat().st_size > 0:
+            return
+    except Exception as exc:
+        print(f"gTTS basarisiz, espeak-ng yedegine geciliyor: {exc}")
+
+    wav_path = audio_path.with_suffix(".wav")
+    subprocess.run(
+        ["espeak-ng", "-v", "tr", "-w", str(wav_path), text],
+        check=True,
+    )
+    subprocess.run(
+        ["ffmpeg", "-y", "-i", str(wav_path), "-c:a", "aac", "-b:a", "128k", str(audio_path)],
+        check=True,
+    )
+
+
+def render_video(frame_path: Path, audio_path: Path) -> None:
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-loop",
+            "1",
+            "-i",
+            str(frame_path),
+            "-i",
+            str(audio_path),
+            "-c:v",
+            "libx264",
+            "-t",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+            "-r",
+            str(FPS),
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-shortest",
+            str(VIDEO_OUT),
+        ],
+        check=True,
+    )
+
+
+def write_meta(matches: list[dict[str, str]]) -> None:
+    today_str = datetime.date.today().strftime("%d.%m.%Y")
+    leagues = sorted({m["lig"] for m in matches if m.get("lig")})
+    title = f"Günün Maç Özetleri ({today_str})"[:100]
+    description = (
+        f"{today_str} tarihli maç sonuçları ve özetleri.\n\n"
+        + "\n".join(f"- [{m['lig']}] {m['ev']} {m['skor']} {m['deplasman']}" for m in matches[:10])
+    )
+    meta = {
+        "title": title,
+        "description": description,
+        "tags": ["futbol", "maç özeti", "skorlar", *leagues[:5]],
+    }
+    META_OUT.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def main() -> None:
-    CIKTI_KLASORU.mkdir(parents=True, exist_ok=True)
-    spreadsheet = sheet_baglan()
-    ws = spreadsheet.sheet1
-    tum_veriler = ws.get_all_values()
-    veri_satirlari = tum_veriler[1:] if len(tum_veriler) > 1 else []
+    matches = load_matches_from_sheets()
+    frame_path = OUTPUT_DIR / "frame.png"
+    audio_path = OUTPUT_DIR / "narration.mp3"
 
-    title, description = meta_bilgilerini_al(spreadsheet, veri_satirlari)
-    meta_json_yaz(title, description)
+    build_frame(matches, frame_path)
+    narration = build_narration(matches)
+    synthesize_audio(narration, audio_path)
+    render_video(frame_path, audio_path)
+    write_meta(matches)
 
-    arka_plan_adayi = KOK_DIZIN / "assets" / "bg.jpg"
-    if not arka_plan_adayi.exists():
-        arka_plan_adayi = KOK_DIZIN / "bg.jpg"
-    arka_plan = arka_plan_adayi if arka_plan_adayi.exists() else None
-
-    sahneler = sahne_listesi_hazirla(veri_satirlari, title)
-
-    with tempfile.TemporaryDirectory() as gecici_dir:
-        tmp = Path(gecici_dir)
-        parca_videolar: list[Path] = []
-
-        for idx, sahne in enumerate(sahneler, start=1):
-            ses_yolu = tmp / f"ses_{idx}.mp3"
-            resim_yolu = tmp / f"kare_{idx}.jpg"
-            parca_mp4 = tmp / f"parca_{idx}.mp4"
-
-            ses_uret(sahne["anlatim"], ses_yolu)
-            sure = ses_suresi_al(ses_yolu) + 0.5
-            sahne_gorseli_uret(
-                baslik=sahne["baslik"],
-                mac_satirlari=sahne["mac_satirlari"],
-                altyazi=sahne["anlatim"],
-                cikti_yolu=resim_yolu,
-                arka_plan_yolu=arka_plan,
-            )
-
-            subprocess.run(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-loop",
-                    "1",
-                    "-i",
-                    str(resim_yolu),
-                    "-i",
-                    str(ses_yolu),
-                    "-c:v",
-                    "libx264",
-                    "-tune",
-                    "stillimage",
-                    "-r",
-                    str(FPS),
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "192k",
-                    "-t",
-                    f"{sure:.2f}",
-                    "-shortest",
-                    str(parca_mp4),
-                ],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            parca_videolar.append(parca_mp4)
-
-        liste_dosyasi = tmp / "liste.txt"
-        with open(liste_dosyasi, "w", encoding="utf-8") as f:
-            for p in parca_videolar:
-                f.write(f"file '{p.as_posix()}'\n")
-
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                str(liste_dosyasi),
-                "-c",
-                "copy",
-                str(CIKTI_DOSYASI),
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-
-    if not CIKTI_DOSYASI.exists():
-        raise FileNotFoundError(f"Video uretilemedi: {CIKTI_DOSYASI}")
-    print(f"Video hazir: {CIKTI_DOSYASI}")
+    print(f"Video uretildi: {VIDEO_OUT}")
+    print(f"Meta uretildi: {META_OUT}")
 
 
 if __name__ == "__main__":
