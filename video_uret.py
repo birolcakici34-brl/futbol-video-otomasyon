@@ -7,7 +7,7 @@ from pathlib import Path
 
 import gspread
 from google.oauth2.service_account import Credentials
-from gTTS import gTTS
+from gtts import gTTS
 from PIL import Image, ImageDraw, ImageFont
 
 BASE_DIR = Path(__file__).resolve().parent
