@@ -54,7 +54,7 @@ jobs:
           "$VENV_PY" -m pip install --no-cache-dir pillow gspread google-auth google-api-python-client gTTS "cryptography<47"
           "$VENV_PY" -m pip show gTTS
           ls -la "$WORK_DIR/.venv/lib"/python*/site-packages | grep -i gtts || true
-          "$VENV_PY" -c "import sys; print('EXE:', sys.executable); import gTTS; print('FILE:', gTTS.__file__)"
+          "$VENV_PY" -c "import sys, gtts; print('EXE:', sys.executable); print('FILE:', gtts.__file__)"
 
       - name: Videoyu Uret
         env:
