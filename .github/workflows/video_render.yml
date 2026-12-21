@@ -24,16 +24,43 @@ jobs:
       - name: FFmpeg ve Kutuphaneleri Kur
         run: |
           set -e
+          echo "PWD=$(pwd)"
+          echo "GITHUB_WORKSPACE=${GITHUB_WORKSPACE}"
+          ls -la
+
+          if [ -f "video_uret.py" ]; then
+            WORK_DIR="$(pwd)"
+          else
+            FOUND_SCRIPT=$(find . -maxdepth 3 -name "video_uret.py" | head -n 1)
+            if [ -z "$FOUND_SCRIPT" ]; then
+              echo "video_uret.py bulunamadi."
+              exit 1
+            fi
+            WORK_DIR="$(cd "$(dirname "$FOUND_SCRIPT")" && pwd)"
+          fi
+
+          echo "WORK_DIR=$WORK_DIR"
+          cd "$WORK_DIR"
+
           which -a python python3 pip || true
           echo "PATH=$PATH"
+
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng python3-venv
+
           rm -rf .venv
           python3 -m venv .venv
-          .venv/bin/python -m pip install --upgrade pip
-          .venv/bin/python -m pip install pillow gspread google-auth google-api-python-client gTTS
-          .venv/bin/python -m pip show gTTS
-          .venv/bin/python -c "import gTTS; print('gTTS OK')"
+          VENV_PY="$WORK_DIR/.venv/bin/python"
+
+          if [ ! -x "$VENV_PY" ]; then
+            echo "Venv python bulunamadi: $VENV_PY"
+            exit 1
+          fi
+
+          "$VENV_PY" -m pip install --upgrade pip
+          "$VENV_PY" -m pip install pillow gspread google-auth google-api-python-client gTTS
+          "$VENV_PY" -m pip show gTTS
+          "$VENV_PY" -c "import gTTS, os; print('gTTS OK:', gTTS.__file__)"
 
       - name: Videoyu Uret
         env:
@@ -41,13 +68,21 @@ jobs:
           SHEET_ID: ${{ vars.SHEET_ID }}
         run: |
           set -e
-          SCRIPT_PATH=$(find . -maxdepth 3 -name "video_uret.py" | head -n 1)
-          if [ -z "$SCRIPT_PATH" ]; then
-            echo "video_uret.py bulunamadi."
-            exit 1
+          if [ -f "video_uret.py" ]; then
+            WORK_DIR="$(pwd)"
+          else
+            FOUND_SCRIPT=$(find . -maxdepth 3 -name "video_uret.py" | head -n 1)
+            if [ -z "$FOUND_SCRIPT" ]; then
+              echo "video_uret.py bulunamadi."
+              exit 1
+            fi
+            WORK_DIR="$(cd "$(dirname "$FOUND_SCRIPT")" && pwd)"
           fi
-          echo "Calistirilan dosya: $SCRIPT_PATH"
-          .venv/bin/python -u "$SCRIPT_PATH"
+
+          cd "$WORK_DIR"
+          VENV_PY="$WORK_DIR/.venv/bin/python"
+          echo "Calistirilan dosya: $WORK_DIR/video_uret.py"
+          "$VENV_PY" -u "$WORK_DIR/video_uret.py"
 
       - name: Video ve Meta Artifact Olarak Sakla
         if: always()
@@ -55,6 +90,8 @@ jobs:
         with:
           name: gunluk-video-cikti
           path: |
+            **/output/gunluk_ozet.mp4
+            **/output/meta.json
             output/gunluk_ozet.mp4
             output/meta.json
           if-no-files-found: ignore
@@ -69,10 +106,19 @@ jobs:
           YT_PRIVACY: public
         run: |
           set -e
-          UPLOAD_PATH=$(find . -maxdepth 3 -name "youtube_yukle.py" | head -n 1)
-          if [ -z "$UPLOAD_PATH" ]; then
-            echo "youtube_yukle.py bulunamadi."
-            exit 1
+          if [ -f "youtube_yukle.py" ]; then
+            WORK_DIR="$(pwd)"
+          else
+            FOUND_UPLOAD=$(find . -maxdepth 3 -name "youtube_yukle.py" | head -n 1)
+            if [ -z "$FOUND_UPLOAD" ]; then
+              echo "youtube_yukle.py bulunamadi."
+              exit 1
+            fi
+            WORK_DIR="$(cd "$(dirname "$FOUND_UPLOAD")" && pwd)"
           fi
-          echo "Calistirilan dosya: $UPLOAD_PATH"
-          .venv/bin/python -u "$UPLOAD_PATH"
+
+          cd "$WORK_DIR"
+          VENV_PY="$WORK_DIR/.venv/bin/python"
+          export VIDEO_PATH="$WORK_DIR/output/gunluk_ozet.mp4"
+          echo "Calistirilan dosya: $WORK_DIR/youtube_yukle.py"
+          "$VENV_PY" -u "$WORK_DIR/youtube_yukle.py"
