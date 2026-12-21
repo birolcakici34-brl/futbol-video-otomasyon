@@ -1,5 +1,8 @@
 import glob
+import json
 import os
+from pathlib import Path
+
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
@@ -7,39 +10,51 @@ from googleapiclient.http import MediaFileUpload
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
 
 
-def find_video_file() -> str:
-    explicit = os.getenv("VIDEO_PATH")
-    if explicit and os.path.exists(explicit):
-        return explicit
+def find_video_file() -> Path:
+    explicit = os.getenv("VIDEO_PATH", "").strip()
+    if explicit:
+        p = Path(explicit)
+        if p.exists():
+            return p.resolve()
+        raise FileNotFoundError(f"VIDEO_PATH bulunamadi: {explicit}")
 
-    candidates = [
-        "output.mp4",
-        "video.mp4",
-        "final.mp4",
-        "ozet.mp4",
-    ]
-    for name in candidates:
-        if os.path.exists(name):
-            return name
+    default_path = Path("output/gunluk_ozet.mp4")
+    if default_path.exists():
+        return default_path.resolve()
 
-    mp4_files = sorted(glob.glob("*.mp4"))
-    if not mp4_files:
+    candidates = [Path(x) for x in glob.glob("**/*.mp4", recursive=True)]
+    if not candidates:
         raise FileNotFoundError("Yuklenecek .mp4 dosyasi bulunamadi.")
-    return mp4_files[-1]
+    return max(candidates, key=lambda p: p.stat().st_mtime).resolve()
 
 
-def main() -> None:
-    client_id = os.environ["YT_CLIENT_ID"]
-    client_secret = os.environ["YT_CLIENT_SECRET"]
-    refresh_token = os.environ["YT_REFRESH_TOKEN"]
+def load_metadata(video_path: Path) -> tuple[str, str, str]:
+    meta_path = video_path.parent / "meta.json"
+    title = os.getenv("YT_TITLE", "Gunluk Futbol Ozeti").strip()
+    description = os.getenv("YT_DESCRIPTION", "Gunluk futbol ozeti videosu.").strip()
+    privacy = os.getenv("YT_PRIVACY", "public").strip().lower()
 
-    privacy_status = os.getenv("YT_PRIVACY", "unlisted")
-    title = os.getenv("YT_TITLE", "Gunluk Futbol Ozeti")
-    description = os.getenv(
-        "YT_DESCRIPTION",
-        "Google Sheets verilerinden otomatik uretilen futbol ozet videosu.",
-    )
-    category_id = os.getenv("YT_CATEGORY_ID", "17")  # 17 = Sports
+    if privacy not in {"public", "unlisted", "private"}:
+        privacy = "unlisted"
+
+    if meta_path.exists():
+        with open(meta_path, "r", encoding="utf-8") as f:
+            meta = json.load(f)
+        if isinstance(meta.get("title"), str) and meta["title"].strip():
+            title = meta["title"].strip()
+        if isinstance(meta.get("description"), str) and meta["description"].strip():
+            description = meta["description"].strip()
+
+    return title[:100], description[:5000], privacy
+
+
+def get_youtube_client():
+    client_id = os.getenv("YT_CLIENT_ID", "").strip()
+    client_secret = os.getenv("YT_CLIENT_SECRET", "").strip()
+    refresh_token = os.getenv("YT_REFRESH_TOKEN", "").strip()
+
+    if not all([client_id, client_secret, refresh_token]):
+        raise EnvironmentError("YT_CLIENT_ID, YT_CLIENT_SECRET veya YT_REFRESH_TOKEN eksik.")
 
     creds = Credentials(
         token=None,
@@ -49,28 +64,28 @@ def main() -> None:
         client_secret=client_secret,
         scopes=SCOPES,
     )
+    return build("youtube", "v3", credentials=creds)
 
-    youtube = build("youtube", "v3", credentials=creds)
+
+def main() -> None:
     video_path = find_video_file()
+    title, description, privacy = load_metadata(video_path)
+    youtube = get_youtube_client()
 
     body = {
         "snippet": {
-            "title": title[:100],
-            "description": description[:5000],
-            "categoryId": category_id,
+            "title": title,
+            "description": description,
+            "categoryId": os.getenv("YT_CATEGORY_ID", "17"),  # 17 = Sports
         },
         "status": {
-            "privacyStatus": privacy_status,
+            "privacyStatus": privacy,
             "selfDeclaredMadeForKids": False,
         },
     }
 
-    media = MediaFileUpload(video_path, mimetype="video/mp4", resumable=True)
-    request = youtube.videos().insert(
-        part="snippet,status",
-        body=body,
-        media_body=media,
-    )
+    media = MediaFileUpload(str(video_path), mimetype="video/mp4", resumable=True)
+    request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
 
     response = None
     while response is None:
@@ -78,7 +93,9 @@ def main() -> None:
 
     video_id = response["id"]
     print(f"Video ID: {video_id}")
-    print(f"URL: https://youtu.be/{video_id}")
+    print(f"URL: https://www.youtube.com/watch?v={video_id}")
+    print(f"Baslik: {title}")
+    print(f"Gizlilik: {privacy}")
 
 
 if __name__ == "__main__":
