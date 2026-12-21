@@ -60,6 +60,8 @@ jobs:
         env:
           GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
           SHEET_ID: ${{ vars.SHEET_ID }}
+          $[0].env.VIDEO_WIDTH
+          $[0].env.VIDEO_HEIGHT
         run: |
           set -e
           if [ -f "video_uret.py" ]; then
