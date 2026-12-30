@@ -60,8 +60,8 @@ jobs:
         env:
           GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
           SHEET_ID: ${{ vars.SHEET_ID }}
-          VIDEO_WIDTH: "1920"
-          VIDEO_HEIGHT: "1080"
+          VIDEO_WIDTH: "1080"
+          VIDEO_HEIGHT: "1920"
           VIDEO_FPS: "30"
           TTS_LANG: "tr"
         run: |
